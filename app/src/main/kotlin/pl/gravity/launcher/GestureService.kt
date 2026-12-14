@@ -30,6 +30,7 @@ import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.TextView
 import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.min
 
 /**
@@ -662,19 +663,25 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
         if (mru.firstOrNull() == pkg) return
         mru.remove(pkg)
         mru.add(0, pkg)
-        while (mru.size > 30) mru.removeAt(mru.size - 1)
+        while (mru.size > MRU_MAX) mru.removeAt(mru.size - 1)
     }
 
-    /** lista ostatnio używanych jest tylko w pamięci (jak obiecuje opis usługi); po restarcie – ze statystyk użycia */
+    /**
+     * Lista ostatnio używanych jest tylko w pamięci (jak obiecuje opis usługi). Po restarcie usługi
+     * (aktualizacja, ubicie przez system) uzupełniamy ją tylko aplikacjami naprawdę świeżymi: z ostatnich
+     * 30 minut i nie sprzed „wyczyść wszystko” – wcześniej szły 3 dni historii, czyli pełna lista „losowych”
+     * aplikacji bez podglądów.
+     */
     private fun loadMru() {
         mru.clear()
         // starsze wersje zapisywały listę na stałe – usuń ją
         if (Prefs(this).recentsMru.isNotEmpty()) Prefs(this).recentsMru = ""
+        val clearedAt = Prefs(this).recentsClearedAt
         bg.execute {
             val found = runCatching {
                 val usm = getSystemService(android.app.usage.UsageStatsManager::class.java)
                 val now = System.currentTimeMillis()
-                val ev = usm.queryEvents(now - 3L * 24 * 3600 * 1000, now)
+                val ev = usm.queryEvents(max(now - SEED_WINDOW_MS, clearedAt + 1), now)
                 val last = HashMap<String, Long>()
                 val e = android.app.usage.UsageEvents.Event()
                 while (ev.hasNextEvent()) {
@@ -684,8 +691,15 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
                 last.entries.sortedByDescending { it.value }.map { it.key }
             }.getOrDefault(emptyList())
             handler.post {
-                for (pkg in found) if (pkg !in mru && validRecent(pkg)) mru += pkg
-                while (mru.size > 30) mru.removeAt(mru.size - 1)
+                // w międzyczasie ktoś wyczyścił listę – nie dokładaj starych aplikacji z powrotem
+                if (Prefs(this).recentsClearedAt != clearedAt) return@post
+                var added = 0
+                for (pkg in found) {
+                    if (added >= SEED_MAX) break
+                    if (pkg !in mru && validRecent(pkg)) { mru += pkg; added++ }
+                }
+                while (mru.size > MRU_MAX) mru.removeAt(mru.size - 1)
+                Log.i(TAG, "ostatnie po restarcie: $added świeżych aplikacji (z ${found.size} w oknie)")
             }
         }
     }
@@ -870,10 +884,13 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
     }
 
     override fun onClearAll(pkgs: List<String>) {
-        mru.removeAll(pkgs.toSet())
-        AppActions.closedApps += pkgs
-        for (p in pkgs) snapshots.remove(p)
-        killLater(pkgs, 600)
+        // „wyczyść wszystko” czyści całą listę, także pozycje, których nie było widać na ekranie
+        val all = (pkgs + mru).distinct()
+        mru.clear()
+        snapshots.clear()
+        AppActions.closedApps += all
+        Prefs(this).recentsClearedAt = System.currentTimeMillis()
+        killLater(all, 600)
     }
 
     private fun killLater(pkgs: List<String>, delay: Long) {
@@ -893,6 +910,11 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
         }
     }
     companion object {
+        /** tyle kart pokazują ostatnie – lista w pamięci nie trzyma więcej (inaczej „wyczyść” zostawiało resztę) */
+        private const val MRU_MAX = 20
+        /** po restarcie usługi: tylko aplikacje z ostatnich 30 min, najwyżej 6 */
+        private const val SEED_WINDOW_MS = 30L * 60 * 1000
+        private const val SEED_MAX = 6
         private const val TAG = "GravityGestures"
         private const val FSG = "force_fsg_nav_bar"
         private const val POCO = "com.mi.android.globallauncher"
