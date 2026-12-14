@@ -6,7 +6,9 @@ import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.RippleDrawable
 import android.os.Build
 import android.widget.Button
@@ -29,10 +31,28 @@ object Glass {
     fun blurOn(act: Activity) = Build.VERSION.SDK_INT >= 31 &&
         runCatching { act.windowManager.isCrossWindowBlurEnabled }.getOrDefault(false)
 
+    /** lekka niebieska poświata: mocniejsza u góry, słabsza u dołu; gradient promienisty od środka krawędzi */
+    const val GLOW = 0x4F8CFF
+    fun glow(radius: Float, cy: Float, alpha: Int): Drawable = GradientDrawable().apply {
+        gradientType = GradientDrawable.RADIAL_GRADIENT
+        gradientRadius = radius
+        setGradientCenter(0.5f, cy)
+        colors = intArrayOf((alpha shl 24) or GLOW, (alpha / 3 shl 24) or GLOW, GLOW)
+    }
+
+    /**
+     * tło pełnoekranowe: przyciemnienie + poświata u góry i u dołu. Całość można wygaszać przez .alpha
+     * (szuflada i ostatnie aplikacje płynnie się pojawiają).
+     */
+    fun backdrop(ctx: Context, dim: Int): LayerDrawable {
+        val w = ctx.resources.displayMetrics.widthPixels.toFloat()
+        return LayerDrawable(arrayOf(ColorDrawable(dim), glow(w * 1.05f, 0f, 0x42), glow(w * 0.9f, 1f, 0x24)))
+    }
+
     /** okno: rozmyte to, co pod spodem (pulpit albo tapeta) i ciemna szyba; bez rozmycia – prawie kryjące tło */
     fun setupWindow(act: Activity) {
         val blur = blurOn(act)
-        act.window.setBackgroundDrawable(ColorDrawable(if (blur) 0x9E0C0C10.toInt() else 0xF5121216.toInt()))
+        act.window.setBackgroundDrawable(backdrop(act, if (blur) 0x9E0C0C10.toInt() else 0xF5121216.toInt()))
         if (blur && Build.VERSION.SDK_INT >= 31) {
             // rozmycie wymaga istniejącego DecorView (w onCreate przed setContentView go nie ma → NPE);
             // dostęp do decorView go tworzy, a gdyby system i tak odmówił – okno zostaje bez rozmycia, nie pada

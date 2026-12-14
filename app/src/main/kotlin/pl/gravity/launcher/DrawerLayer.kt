@@ -124,7 +124,11 @@ class DrawerLayer(ctx: Context, sim: Simulation, private val host: Host) : Frame
     private var topInset = 0f
     private var selectedSlot = 0
 
+    /** przyciemnienie z lekką niebieską poświatą, wygaszane razem z otwieraniem szuflady */
+    private val backdrop = Glass.backdrop(ctx, 0x96000000.toInt()).also { it.alpha = 0 }
+
     init {
+        background = backdrop
         addView(basket, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
 
         // ---------- nagłówek
@@ -314,7 +318,7 @@ class DrawerLayer(ctx: Context, sim: Simulation, private val host: Host) : Frame
     fun setProgress(p: Float) {
         progress = p
         visibility = if (p > 0f) View.VISIBLE else View.GONE
-        setBackgroundColor(Color.argb((p * 150).toInt(), 0, 0, 0))
+        backdrop.alpha = (p * 255).toInt()
         updateTransforms()
     }
 

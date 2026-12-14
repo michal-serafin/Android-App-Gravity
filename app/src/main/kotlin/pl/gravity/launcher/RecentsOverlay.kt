@@ -190,7 +190,10 @@ class RecentsOverlay(private val svc: GestureService) {
     private fun applyDim(f: Float) {
         val r = root ?: return
         r.tag = f
-        r.setBackgroundColor(Color.argb((f * 205).toInt(), 8, 8, 10))
+        // przyciemnienie z lekką niebieską poświatą (jak w szufladzie)
+        val bg = r.background as? android.graphics.drawable.LayerDrawable
+            ?: Glass.backdrop(svc, Color.argb(205, 8, 8, 10)).also { r.background = it }
+        bg.alpha = (f * 255).toInt()
         val rad = (60 * d * f).toInt()
         val lp = winLp ?: return
         if (android.os.Build.VERSION.SDK_INT < 31) return

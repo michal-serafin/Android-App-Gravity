@@ -53,11 +53,15 @@ class GlassMenu(private val act: Activity) {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(8f), dp(10f), dp(8f), dp(10f))
             // przy rozmyciu panel jest bardziej przejrzysty; bez niego (stare Androidy, wyłączone rozmycie) – gęstszy
-            background = GradientDrawable().apply {
-                cornerRadius = dp(28f).toFloat()
-                setColor(if (blur) 0x8C1C1C22.toInt() else 0xF0202026.toInt())
-                setStroke(dp(1f), 0x2EFFFFFF)
-            }
+            // szkło + lekka niebieska poświata od góry panelu (kształt i obrys bierze z pierwszej warstwy)
+            background = android.graphics.drawable.LayerDrawable(arrayOf(
+                GradientDrawable().apply {
+                    cornerRadius = dp(28f).toFloat()
+                    setColor(if (blur) 0x8C1C1C22.toInt() else 0xF0202026.toInt())
+                    setStroke(dp(1f), 0x2EFFFFFF)
+                },
+                Glass.glow(dp(300f).toFloat(), 0f, 0x38),
+            ))
             clipToOutline = true
             elevation = dp(12f).toFloat()
         }
