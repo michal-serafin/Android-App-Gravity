@@ -297,7 +297,9 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
                         val nx = cnx[j]; val ny = cny[j]
                         val vn = nvx * nx + nvy * ny
                         val tvx = nvx - vn * nx; val tvy = nvy - vn * ny
-                        val fr = 1f - FRICTION
+                        // tarcie jako tempo na sekundę (dawniej 6% na podkrok = ~360×/s: kropla przy dnie
+                        // traciła prawie całą prędkość w ułamku sekundy i nie mogła spływać)
+                        val fr = 1f / (1f + FRICTION_RATE * h)
                         nvx = tvx * fr + max(vn, 0f) * nx
                         nvy = tvy * fr + max(vn, 0f) * ny
                     }
@@ -515,7 +517,8 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
         cix /= K; ciy /= K; cjx /= K; cjy /= K
         var dx = cjx - cix; var dy = cjy - ciy
         val d = sqrt(dx * dx + dy * dy)
-        val minD = 0.5f * (w.r[i] + w.r[j])
+        // tylko naprawdę splątane (dwie płaskie kałuże jedna na drugiej mają środki bliżej niż promień – to normalne)
+        val minD = 0.3f * (w.r[i] + w.r[j])
         if (d >= minD) return
         if (d < 1e-3f) { dx = 0f; dy = 1f } else { dx /= d; dy /= d }
         val wi = w.invM[i]; val wj = w.invM[j]
@@ -613,7 +616,8 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
         private const val MAX_REACH = 2.8f
         private const val SMOOTH_T = 0.05f
         private const val SMOOTH_N = 0.004f
-        private const val FRICTION = 0.06f
+        /** tarcie o ściany i widżety: jak szybko gaśnie ślizg (1/s) */
+        private const val FRICTION_RATE = 2.5f
         private const val SLEEP_V = 14f
         private val COS = FloatArray(K) { cos(it * 2f * PI.toFloat() / K) }
         private val SIN = FloatArray(K) { sin(it * 2f * PI.toFloat() / K) }

@@ -649,8 +649,13 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
         private var armed = false
         private val hold = Runnable { arm() }
 
+        /** bieżąca wysokość palca nad dołem */
+        private var curUp = 0f
+
         private fun arm() {
             if (fired || armed) return
+            // palec zjechał w dół od najwyższego punktu (podgląd „anulowany”) – nie uzbrajaj ponownie
+            if (curUp < maxUp - 90 * dens) return
             if (svc.previewFloating()) {
                 armed = true
                 Haptics.tick(context)
@@ -671,11 +676,13 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
                     fired = false
                     prepared = false
                     maxUp = 0f
+                    curUp = 0f
                     cancelled = false
                     armed = false
                     svc.trackStart()
                 }
                 MotionEvent.ACTION_MOVE -> {
+                    curUp = up
                     if (up > maxUp) maxUp = up
                     // podgląd: ostatnie „zaskoczyły”, ale palec wraca w dół – zwiń je i wróć do aplikacji
                     if (fired && !cancelled && (up < 28 * dens || up < maxUp - 90 * dens)) {
@@ -711,7 +718,7 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
                     Log.d(TAG, "dół: puszczone up=${(up / dens).toInt()}dp vy=${(vy / dens).toInt()}dp/s fired=$fired")
                     if (cancelled) {
                         // już anulowane w trakcie – nic więcej
-                    } else if (armed && up > 56 * dens) {
+                    } else if (armed && up > 56 * dens && up > maxUp - 90 * dens) {
                         // puszczone po przytrzymaniu: szybki rzut w górę = pulpit, inaczej ostatnie
                         svc.act(if (vy > 1400 * dens) GLOBAL_ACTION_HOME else GLOBAL_ACTION_RECENTS, this)
                     } else if (!fired && up > 36 * dens && up > maxUp - 90 * dens) {
