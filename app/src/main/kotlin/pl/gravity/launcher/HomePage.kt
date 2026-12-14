@@ -793,7 +793,7 @@ class HomePage(ctx: Context, private val host: Host) : ViewGroup(ctx), Simulatio
                 val g = grabs.remove(id)
                 if (g != null && g.body < w.n) {
                     w.grabbed[g.body] = false
-                    if (!g.moved && e.eventTime - g.t < longMs) {
+                    if (!g.moved && e.eventTime - g.t < longMs && e.eventTime - g.t >= MIN_TAP_MS) {
                         if (g.body < items.size && items[g.body].isWidget) tapWidget(itemViews[g.body], g.downX, g.downY, g.t)
                         else if (g.body < items.size) host.onItemTap(this, items[g.body], itemViews[g.body])
                     } else if (g.moved) {

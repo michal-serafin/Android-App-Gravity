@@ -447,13 +447,14 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
     private fun walls(i: Int) {
         val b = i * K
         val l = w.left; val t = w.top; val r = w.right; val bo = w.bottom
-        val hInv = 1f / max(lastH, 1e-4f)
+        // siła uderzenia z prędkości punktu przed więzami (nie z przesunięcia – to zawiera poprawki pola i zderzeń,
+        // przez co stos leżący przy ścianie „uderzał” co klatkę i telefon brzęczał bez przerwy)
         for (k in 0 until K) {
             val j = b + k
-            if (px[j] < l) { contact(j, 1f, 0f, (qx[j] - px[j]) * hInv); px[j] = l }
-            else if (px[j] > r) { contact(j, -1f, 0f, (px[j] - qx[j]) * hInv); px[j] = r }
-            if (py[j] < t) { contact(j, 0f, 1f, (qy[j] - py[j]) * hInv); py[j] = t }
-            else if (py[j] > bo) { contact(j, 0f, -1f, (py[j] - qy[j]) * hInv); py[j] = bo }
+            if (px[j] < l) { contact(j, 1f, 0f, -vx[j]); px[j] = l }
+            else if (px[j] > r) { contact(j, -1f, 0f, vx[j]); px[j] = r }
+            if (py[j] < t) { contact(j, 0f, 1f, -vy[j]); py[j] = t }
+            else if (py[j] > bo) { contact(j, 0f, -1f, vy[j]); py[j] = bo }
         }
     }
 
@@ -501,7 +502,7 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
                 val rn = dx * ny - dy * nx
                 val wB = wb + wi * rn * rn
                 val sc = pen / (wp + wB)
-                val vIn = -((px[j] - qx[j]) * nx + (py[j] - qy[j]) * ny) / h
+                val vIn = -(vx[j] * nx + vy[j] * ny)
                 px[j] += nx * wp * sc; py[j] += ny * wp * sc
                 contact(j, nx, ny, vIn)
                 if (wB > 0f) {

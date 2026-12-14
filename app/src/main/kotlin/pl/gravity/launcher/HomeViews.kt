@@ -152,6 +152,12 @@ class PageIndicator(ctx: Context) : View(ctx) {
 }
 
 /** Dok na dole (do 5 aplikacji, bez podpisów). */
+/**
+ * Najkrótsze stuknięcie, które otwiera aplikację. Muśnięcie dłonią przy trzymaniu albo przechylaniu telefonu trwa
+ * kilka ms (dock otwierał aparat w kieszeni / przy przechylaniu); zwykłe stuknięcie palcem trwa 40 ms i dłużej.
+ */
+const val MIN_TAP_MS = 30L
+
 class DockView(ctx: Context, private val host: Host) : ViewGroup(ctx) {
     interface Host {
         fun onDockTap(index: Int, view: IconView)
@@ -170,6 +176,7 @@ class DockView(ctx: Context, private val host: Host) : ViewGroup(ctx) {
     private var moved = false
     private var longFired = false
     private var dragging = false
+    private var downT = 0L
 
     fun bind(apps: List<AppEntry>, px: Int) {
         removeAllViews()
@@ -235,7 +242,7 @@ class DockView(ctx: Context, private val host: Host) : ViewGroup(ctx) {
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downIdx = slotIndexAt(e.x)
-                downX = e.x; downY = e.y
+                downX = e.x; downY = e.y; downT = e.eventTime
                 moved = false; longFired = false; dragging = false
                 if (downIdx < 0) return false
                 postDelayed(longPress, longMs)
@@ -251,7 +258,7 @@ class DockView(ctx: Context, private val host: Host) : ViewGroup(ctx) {
             MotionEvent.ACTION_UP -> {
                 removeCallbacks(longPress)
                 if (dragging) host.onDragEnd(e.rawX, e.rawY, false)
-                else if (!moved && !longFired && downIdx in views.indices) host.onDockTap(downIdx, views[downIdx])
+                else if (!moved && !longFired && downIdx in views.indices && e.eventTime - downT >= MIN_TAP_MS) host.onDockTap(downIdx, views[downIdx])
                 dragging = false
             }
             MotionEvent.ACTION_CANCEL -> {
