@@ -54,6 +54,8 @@ class Slime(private val world: PhysicsWorld, private val density: Float) {
     private var splat = FloatArray(0)
     private var spX = FloatArray(0)
     private var spY = FloatArray(0)
+    /** o ile wzrósł placek w tej klatce (świeże uderzenie) */
+    private var splatNew = 0f
     private var airT = FloatArray(0)    // czas bez styku
     private var maxM = FloatArray(0)
     private var deformed = BooleanArray(0)
@@ -331,6 +333,7 @@ class Slime(private val world: PhysicsWorld, private val density: Float) {
                     val s = min(1f, (hv0 - minHit) / (1500f * density))
                     val nl = hypot(w.hitNx[i], w.hitNy[i])
                     if (s > splat[i] && nl > 0.01f) {
+                        splatNew = s - splat[i]
                         splat[i] = s
                         spX[i] = w.hitNx[i] / nl; spY[i] = w.hitNy[i] / nl
                     }
@@ -343,6 +346,18 @@ class Slime(private val world: PhysicsWorld, private val density: Float) {
             }
             buildTarget(i)
             if (water) squeeze(i)
+            if (water && splatNew > 0.05f) {
+                // plusk w chwili uderzenia: kropla od razu rozbryzguje się w placek (z rozpędem – lekko za daleko),
+                // dopiero potem miękka sprężyna powoli ją zbiera
+                val jump = min(1f, 0.45f + splatNew)
+                for (k in 0 until K) {
+                    val j = b + k
+                    val d = tgt[j] - m[j]
+                    m[j] += d * jump
+                    mv[j] = d * (1f - jump) * 18f + d * 6f
+                }
+            }
+            splatNew = 0f
             if (fresh) for (k in 0 until K) { m[b + k] = tgt[b + k]; mv[b + k] = 0f }
             if (!water && rest[i] > 0.01f && strong) {
                 // osiadanie: spłaszczenie wzdłuż grawitacji, maks. ~7% przy pełnej ziemskiej i 100%
