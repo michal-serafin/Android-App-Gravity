@@ -4,7 +4,6 @@ import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.app.Activity
-import android.app.AlertDialog
 import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetHostView
 import android.appwidget.AppWidgetManager
@@ -812,7 +811,7 @@ class MainActivity : Activity(), HomePage.Host, DockView.Host, Workspace.Listene
     override fun onBasketLongPress(app: AppEntry) {
         val onHome = model.dock.contains(app.key) || model.pages.any { p -> p.any { it.appKey == app.key } }
         val items = arrayOf(if (onHome) tr("Already on home screen", "Już jest na pulpicie") else tr("Add to home screen", "Dodaj na pulpit"), tr("App info", "Informacje o aplikacji"), tr("Uninstall", "Odinstaluj"))
-        dialog().setTitle(app.label).setItems(items) { _, which ->
+        dialog().setTitle(app.label).setIcon(app.icon).danger(2).setItems(items) { _, which ->
             when (which) {
                 0 -> if (!onHome) addAppsToHome(listOf(app))
                 1 -> AppActions.appInfo(this, app)
@@ -924,7 +923,7 @@ class MainActivity : Activity(), HomePage.Host, DockView.Host, Workspace.Listene
 
     private fun showItemMenu(item: HomeItem?, dockIndex: Int) {
         if (item != null && item.isWidget) {
-            dialog().setItems(arrayOf(tr("Resize", "Zmień rozmiar"), tr("Remove widget", "Usuń widżet"))) { _, w ->
+            dialog().setTitle(tr("Widget", "Widżet")).danger(1).setItems(arrayOf(tr("Resize", "Zmień rozmiar"), tr("Remove widget", "Usuń widżet"))) { _, w ->
                 if (w == 0) resizeWidget(item) else removeWidget(item)
             }.show()
             return
@@ -932,7 +931,7 @@ class MainActivity : Activity(), HomePage.Host, DockView.Host, Workspace.Listene
         val key = item?.appKey ?: model.dock.getOrNull(dockIndex) ?: return
         val app = appMap()[key] ?: return
         val removeLabel = if (item == null) tr("Remove from dock", "Usuń z doku") else tr("Remove from home screen", "Usuń z pulpitu")
-        dialog().setTitle(app.label).setItems(arrayOf(tr("App info", "Informacje o aplikacji"), tr("Uninstall", "Odinstaluj"), removeLabel)) { _, w ->
+        dialog().setTitle(app.label).setIcon(app.icon).danger(1).setItems(arrayOf(tr("App info", "Informacje o aplikacji"), tr("Uninstall", "Odinstaluj"), removeLabel)) { _, w ->
             when (w) {
                 0 -> AppActions.appInfo(this, app)
                 1 -> AppActions.uninstall(this, app)
@@ -946,7 +945,8 @@ class MainActivity : Activity(), HomePage.Host, DockView.Host, Workspace.Listene
         }.show()
     }
 
-    private fun dialog() = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+    /** menu w stylu matowego szkła (ten sam łańcuch co AlertDialog.Builder) */
+    private fun dialog() = GlassMenu(this)
 
     // ================================================================== przeciąganie
 
