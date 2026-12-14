@@ -316,6 +316,12 @@ class DrawerLayer(ctx: Context, sim: Simulation, private val host: Host) : Frame
     }
 
     fun setProgress(p: Float) {
+        // zamknięta szuflada wraca do „wszystkich” – każde otwarcie pokazuje wszystkie aplikacje
+        if (p <= 0f && colorFilter != ColorGroup.ALL && !searchActive) {
+            colorFilter = ColorGroup.ALL
+            moveHighlight(dots.indexOfFirst { it.group == ColorGroup.ALL }.coerceAtLeast(0), false)
+            applyFilter()
+        }
         progress = p
         visibility = if (p > 0f) View.VISIBLE else View.GONE
         backdrop.alpha = (p * 255).toInt()

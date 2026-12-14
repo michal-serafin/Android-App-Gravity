@@ -173,6 +173,9 @@ class Workspace(ctx: Context, private val listener: Listener) : ViewGroup(ctx) {
         tracker = null
     }
 
+    /** trwa dojazd do strony [currentPage] (po puszczeniu palca) */
+    val settling get() = settlePending
+
     fun snapToPage(index: Int, animate: Boolean = true) {
         val target = index.coerceIn(0, max(0, pages.size - 1))
         currentPage = target

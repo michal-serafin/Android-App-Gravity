@@ -92,9 +92,11 @@ class SettingsActivity : Activity() {
             "Ikony spłaszczają się przy uderzeniu i wydłużają w szybkim locie. Od 50% można też rozciągnąć ikonę dwoma palcami. 0% = sztywne.",
         ))
         switch(tr("Ultra-gel (icons flow like water)", "Ultra-żel (ikony płyną jak woda)"), prefs.ultraGel) { prefs.ultraGel = it }
+        // TEST: suwak do strojenia ultra-żelu (do usunięcia po wyborze wartości)
+        seek(tr("Wateriness (test)", "Wodnistość (test)"), 0f, 1f, prefs.wateriness, ::pct) { prefs.wateriness = it }
         hint(tr(
-            "Home screen: icons become drops of their own color that flatten when lying, flow over each other and merge into one liquid. Touch and collisions follow the drop shape. Android 12+ for merging.",
-            "Pulpit: ikony stają się kroplami w swoim kolorze, które leżąc spłaszczają się, spływają po sobie i zlewają w jedną ciecz. Dotyk i zderzenia liczą kształt kropli. Zlewanie od Androida 12.",
+            "Home screen: icons become slime drops that spread when lying, wobble and flow over each other. Touch and collisions follow the drop shape.",
+            "Pulpit: ikony stają się kroplami slime'u, które leżąc rozlewają się, falują i spływają po sobie. Dotyk i zderzenia liczą kształt kropli.",
         ))
         switch(tr("Icons rotate", "Obracanie się ikon"), prefs.rotation) { prefs.rotation = it }
         switch(tr("Gravity button on home screen", "Przycisk grawitacji na pulpicie"), prefs.showGravityButton) { prefs.showGravityButton = it }

@@ -660,13 +660,17 @@ class MainActivity : Activity(), HomePage.Host, DockView.Host, Workspace.Listene
         homeSim.squish.amount = prefs.squish
         drawerSim.squish.amount = prefs.squish
         // ultra-żel tylko na pulpicie (szuflada ma gęstą stertę z twardymi granicami)
-        homeSim.squish.gel = prefs.ultraGel
+        homeSim.slime.amount = prefs.squish
+        drawerSim.slime.amount = prefs.squish
+        homeSim.slime.water = prefs.ultraGel
+        if (!prefs.ultraGel) for (p in workspace.pages) p.clearWater()
+        homeSim.slime.wateriness = prefs.wateriness
         if (prefs.ultraGel) {
             // woda: krople się nie odbijają, prawie bez tarcia spływają po sobie i rozlewają warstwami, nie obracają się
             homeSim.world.restitution = 0f
             homeSim.world.bodyRestitution = 0f
-            homeSim.world.friction = 0.06f
-            homeSim.world.surfaceFriction = 0.04f
+            homeSim.world.friction = 0.1f - 0.08f * prefs.wateriness
+            homeSim.world.surfaceFriction = 0.07f - 0.06f * prefs.wateriness
             homeSim.world.rotation = false
         }
         homeSim.wake()
@@ -855,18 +859,29 @@ class MainActivity : Activity(), HomePage.Host, DockView.Host, Workspace.Listene
     override fun onPageScroll(position: Float) {
         indicator.set(workspace.pages.size, position)
         if (position != position.roundToInt().toFloat()) indicator.onScrolling()
+        // tryb grawitacji: nowa strona rusza już przy końcu dojazdu (ogon animacji przewijania to ~150 ms bez ruchu)
+        if (prefs.gravityMode && drag == null && workspace.settling &&
+            abs(position - workspace.currentPage) < 0.12f) gravityToPage(workspace.currentPage, early = true)
     }
 
     override fun onPageSettled(index: Int) {
         indicator.set(workspace.pages.size, index.toFloat())
         indicator.onSettled()
         // tryb grawitacji przechodzi razem ze stroną: stara wraca na siatkę, nowa zaczyna spadać
-        if (prefs.gravityMode && drag == null) {
-            // poprzednia strona zostaje ułożona tak, jak leżała
-            captureOffsets()
-            for ((i, p) in workspace.pages.withIndex()) if (i != index && p.inGravity) p.detachGravity()
-            val cur = workspace.pages.getOrNull(index)
-            if (cur != null && !cur.inGravity && cur.width > 0) {
+        if (prefs.gravityMode && drag == null) gravityToPage(index, early = false)
+    }
+
+    private fun gravityToPage(index: Int, early: Boolean) {
+        val cur = workspace.pages.getOrNull(index) ?: return
+        if (early && cur.inGravity) return
+        // poprzednia strona zostaje ułożona tak, jak leżała
+        captureOffsets()
+        for ((i, p) in workspace.pages.withIndex()) if (i != index && p.inGravity) p.detachGravity()
+        if (!cur.inGravity && cur.width > 0) {
+            if (early) {
+                cur.enterGravity(homeSim)
+                updateLive()
+            } else {
                 // następna klatka – żeby start fizyki i czujników nie przyciął końca przewijania
                 root.post {
                     if (workspace.currentPage == index && !cur.inGravity && prefs.gravityMode) {

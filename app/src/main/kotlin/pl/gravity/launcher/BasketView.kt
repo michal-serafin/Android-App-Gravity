@@ -274,7 +274,14 @@ class BasketView(ctx: Context, private val sim: Simulation, private val host: Ho
             if (rot) canvas.rotate(Math.toDegrees(w.ang[i].toDouble()).toFloat())
             if (w.grabbed[i]) canvas.scale(1.12f, 1.12f)
             rect.set(-s / 2f, -s / 2f, s / 2f, s / 2f)
-            canvas.drawBitmap(cache.icon(it.app, px), null, rect, paint)
+            val sl = sim.slime
+            if (sl.active && sl.isDeformed(i)) {
+                // galaretka: ikona wygięta falą kropli (wokół środka ikony)
+                sl.drawWarped(canvas, cache.icon(it.app, px), -s / 2f, -s / 2f, s, 0f, 0f,
+                    if (rot) w.ang[i] else 0f, i, 1f, paint)
+            } else {
+                canvas.drawBitmap(cache.icon(it.app, px), null, rect, paint)
+            }
             canvas.restore()
             if (labelsOn) {
                 val lb = cache.label(it.app, px, wide = false)

@@ -27,6 +27,8 @@ class Simulation(ctx: Context, private val sensors: SensorHub, private val name:
     val world = PhysicsWorld()
     /** ikony jak żelki (spłaszczenie przy uderzeniu, wydłużenie w locie, rozciąganie palcami) */
     val squish: Squish
+    /** organiczna galaretka ikon i tryb wody (kształt kropli w fizyce) */
+    val slime: Slime
     var listener: Listener? = null
     var onActiveChanged: ((Boolean) -> Unit)? = null
 
@@ -57,6 +59,7 @@ class Simulation(ctx: Context, private val sensors: SensorHub, private val name:
 
     init {
         squish = Squish(world, density)
+        slime = Slime(world, density)
         sensors.register(this)
     }
 
@@ -105,6 +108,7 @@ class Simulation(ctx: Context, private val sensors: SensorHub, private val name:
             Haptics.impact(appCtx, ((world.impactMax - world.impactMin) / (2200f * density)).coerceIn(0f, 1f))
             world.impactMax = 0f
         }
+        slime.update(dt)        // przed Squish – ten zeruje odczyty uderzeń
         squish.update(dt)
         listener?.onSimFrame()
         if (checkSleep(dt)) stop() else choreographer.postFrameCallback(this)
@@ -156,7 +160,12 @@ class Simulation(ctx: Context, private val sensors: SensorHub, private val name:
             grabbed = true
             break
         }
-        if (grabbed || squish.busy || listener?.isSimBusy() == true) {
+        diagT += dt
+        if (diagT > 1f) {
+            diagT = 0f
+            android.util.Log.w("GravityDiag", "$name grabbed=$grabbed squish=${squish.busy} slime=${slime.busy}(r${slime.dRest} f${slime.dFlat} s${slime.dShape}) axis=${w.axisMoving} sensMove=${len(sensors.linear)}/${len(sensors.omega)}")
+        }
+        if (grabbed || squish.busy || slime.busy || listener?.isSimBusy() == true) {
             checkTimer = 0f
             return false
         }
@@ -176,12 +185,15 @@ class Simulation(ctx: Context, private val sensors: SensorHub, private val name:
         }
         resetSleepCheck()
         val calm = len(sensors.linear) < 0.8f && len(sensors.omega) < 0.4f
+        android.util.Log.w("GravityDiag", "$name check maxD=${maxD / density}dp maxAv=$maxAv calm=$calm")
         if (maxD < 2f * density && maxAv < 0.6f && calm) {
             w.stopAll()
             return true
         }
         return false
     }
+
+    private var diagT = 0f
 
     private fun len(v: FloatArray) = sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
 

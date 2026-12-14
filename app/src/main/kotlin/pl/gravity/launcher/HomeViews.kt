@@ -31,17 +31,32 @@ class IconView(ctx: Context) : View(ctx) {
         invalidate()
     }
 
+    /** galaretka: gdy ustawione, ikona rysuje się wygięta kształtem kropli [slimeIndex] */
+    var slime: Slime? = null
+    var slimeIndex = 0
+    var slimeFactor = 1f
+    /** woda: ikonę rysuje pulpit (rozciągniętą na kroplę) */
+    var hiddenInWater = false
+
     /** promień kolizji w trybie grawitacji */
     val bodyRadius: Float get() = IconGeom.radius(iconPx.toFloat(), showLabel)
 
     override fun onDraw(canvas: Canvas) {
         val a = app ?: return
+        if (hiddenInWater) return
         val cache = context.iconCache
         val s = iconPx.toFloat()
         val cx = width / 2f
         val cy = height / 2f
         val ib = cache.icon(a, iconPx)
-        canvas.drawBitmap(ib, cx - s / 2f, cy + IconGeom.iconOffY(s, showLabel) - s / 2f, paint)
+        val sl = slime
+        if (sl != null) {
+            // środek kształtu = środek ciała (środek widoku); kąty sprężyn są w osiach ekranu → + obrót widoku
+            sl.drawWarped(canvas, ib, cx - s / 2f, cy + IconGeom.iconOffY(s, showLabel) - s / 2f, s,
+                cx, cy, Math.toRadians(rotation.toDouble()).toFloat(), slimeIndex, slimeFactor, paint)
+        } else {
+            canvas.drawBitmap(ib, cx - s / 2f, cy + IconGeom.iconOffY(s, showLabel) - s / 2f, paint)
+        }
         if (showLabel) {
             val lb = cache.label(a, iconPx)
             canvas.drawBitmap(lb, cx - lb.width / 2f, cy + IconGeom.labelTop(s), paint)

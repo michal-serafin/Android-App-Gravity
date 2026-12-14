@@ -2,6 +2,7 @@ package pl.gravity.launcher
 
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.max
@@ -91,32 +92,42 @@ class PhysicsWorld {
     var hitNy = FloatArray(0)
 
     /**
-     * Ultra-żel: dyski (ikony) są elipsami spłaszczonymi wzdłuż grawitacji – półoś w poprzek r·(1+f),
-     * wzdłuż r/(1+f) (pole bez zmian). [flat] ustawia Squish; zderzenia, ściany i dotyk liczą ten sam kształt.
+     * Woda (ultra-żel): dyski (ikony) mają kształt slime'a z [shape] – promień zależy od kierunku.
+     * Zderzenia, ściany i dotyk liczą dokładnie ten obrys, który widać.
      */
     var gel = false
-    var flat = FloatArray(0)
-    /** oś spłaszczenia (kierunek grawitacji, jednostkowy) */
+    var shape: Slime? = null
+    /** kierunek grawitacji (jednostkowy, wygładzony) – „dół” kropli */
     var gux = 0f
         private set
     var guy = 1f
         private set
+    var axisMoving = false
+        private set
 
-    private fun fl(i: Int) = if (gel && !isBox(i)) flat[i] else 0f
+    private fun shaped(i: Int) = gel && shape != null && !isBox(i)
 
-    /** promień elipsy ciała [i] w kierunku (nx, ny) (jednostkowy); dla zwykłego dysku = r */
-    fun extent(i: Int, nx: Float, ny: Float): Float {
-        val f = fl(i)
-        if (f == 0f) return r[i]
-        val a = r[i] * (1f + f)
-        val b = r[i] / (1f + f)
-        val nu = nx * gux + ny * guy
-        val nt = -nx * guy + ny * gux
-        return sqrt(a * a * nt * nt + b * b * nu * nu)
+    /**
+     * Woda: fizyka liczy tylko „rdzeń” kropli (koło [coreK]·r); widoczny kształt rozpycha się do pełnej
+     * powierzchni i jest przycinany na sąsiadach, ścianach i widżetach – stos zgniata się bez pustek.
+     */
+    var coreK = 0.84f
+
+    /** promień ciała [i] w zderzeniach (woda: rdzeń); dla zwykłego dysku = r */
+    fun extent(i: Int, nx: Float, ny: Float): Float = if (shaped(i)) r[i] * coreK else r[i]
+
+    /** widoczny promień w kierunku (nx, ny) – do dotyku */
+    private fun visualExtent(i: Int, nx: Float, ny: Float): Float {
+        val s = shape
+        if (!shaped(i) || s == null) return r[i]
+        return r[i] * s.multAt(i, atan2(ny, nx))
     }
 
+    /** najdalszy punkt obrysu w kierunku (nx, ny) – do ścian */
+    private fun support(i: Int, nx: Float, ny: Float): Float = if (shaped(i)) r[i] * coreK else r[i]
+
     /** największy promień (do wczesnego odrzucania par) */
-    private fun rMax(i: Int) = r[i] * (1f + fl(i))
+    private fun rMax(i: Int) = if (shaped(i)) r[i] * coreK else r[i]
 
     /** ciało dotyka czegoś (ciała albo ściany) w ostatnim podkroku */
     fun touching(i: Int) = i < contacts.size && contacts[i] > 0
@@ -255,7 +266,6 @@ class PhysicsWorld {
         tx = FloatArray(count); ty = FloatArray(count)
         contacts = IntArray(count)
         hitV = FloatArray(count); hitNx = FloatArray(count); hitNy = FloatArray(count)
-        flat = FloatArray(count)
         asleep = BooleanArray(count)
         supL = BooleanArray(count)
         supR = BooleanArray(count)
@@ -328,17 +338,15 @@ class PhysicsWorld {
                 val c = cos(ang[i]); val s = sin(ang[i])
                 if (abs(dx * c + dy * s) <= hw[i] && abs(-dx * s + dy * c) <= hh[i]) return i
             } else {
-                val dx = x[i] - px
-                val dy = y[i] - py
-                val f = fl(i)
-                if (f == 0f) {
-                    if (dx * dx + dy * dy <= r[i] * r[i]) return i
+                val dx = px - x[i]
+                val dy = py - y[i]
+                val d2 = dx * dx + dy * dy
+                if (!shaped(i)) {
+                    if (d2 <= r[i] * r[i]) return i
                 } else {
-                    // elipsa (ultra-żel): dotyk trafia dokładnie w to, co widać
-                    val a = r[i] * (1f + f); val b = r[i] / (1f + f)
-                    val u = dx * gux + dy * guy
-                    val tt = -dx * guy + dy * gux
-                    if ((tt / a) * (tt / a) + (u / b) * (u / b) <= 1f) return i
+                    // kropla (woda): dotyk trafia dokładnie w obrys, który widać
+                    val d = sqrt(d2)
+                    if (d < 1e-3f || d <= visualExtent(i, dx / d, dy / d)) return i
                 }
             }
         }
@@ -347,13 +355,13 @@ class PhysicsWorld {
 
     /** połowa szerokości/wysokości obrysu (AABB) – dla obróconego prostokąta większa niż hw/hh */
     private fun ex(i: Int): Float {
-        if (!isBox(i)) return if (fl(i) == 0f) r[i] else extent(i, 1f, 0f)
+        if (!isBox(i)) return if (!shaped(i)) r[i] else max(support(i, 1f, 0f), support(i, -1f, 0f))
         if (ang[i] == 0f) return hw[i]
         return abs(cos(ang[i])) * hw[i] + abs(sin(ang[i])) * hh[i]
     }
 
     private fun ey(i: Int): Float {
-        if (!isBox(i)) return if (fl(i) == 0f) r[i] else extent(i, 0f, 1f)
+        if (!isBox(i)) return if (!shaped(i)) r[i] else max(support(i, 0f, 1f), support(i, 0f, -1f))
         if (ang[i] == 0f) return hh[i]
         return abs(sin(ang[i])) * hw[i] + abs(cos(ang[i])) * hh[i]
     }
@@ -382,11 +390,19 @@ class PhysicsWorld {
             // oś spłaszczenia płynnie za grawitacją (drobne drgania ręki nie obracają kropli; przy nieważkości zostaje)
             val g = sqrt(gx * gx + gy * gy)
             if (g > 1f) {
-                val k = min(1f, 5f * dt)
-                val nx = gux + (gx / g - gux) * k
-                val ny = guy + (gy / g - guy) * k
-                val l = sqrt(nx * nx + ny * ny)
-                if (l > 1e-3f) { gux = nx / l; guy = ny / l }
+                // martwa strefa ~4°: drżenie ręki nie zmienia kształtu kropli (i pozwala symulacji zasnąć);
+                // większy przechył – oś płynnie dojeżdża aż do zera różnicy
+                val tx = gx / g; val ty = gy / g
+                val dot = tx * gux + ty * guy
+                if (dot < 0.9976f || axisMoving) {
+                    axisMoving = dot < 0.99995f
+                    val k = min(1f, 5f * dt)
+                    val nx = gux + (tx - gux) * k
+                    val ny = guy + (ty - guy) * k
+                    val l = sqrt(nx * nx + ny * ny)
+                    if (l > 1e-3f) { gux = nx / l; guy = ny / l }
+                    if (!axisMoving) { gux = tx; guy = ty }
+                }
             }
         }
         // przy wielu ciałach mniej podkroków – inaczej wolna klatka wydłuża dt i spirala spowolnień się nakręca
@@ -701,7 +717,7 @@ class PhysicsWorld {
         val d2 = dx * dx + dy * dy
         // śpiące ciała liczą styk z małym zapasem – inaczej spoczywający stos „traciłby podparcie”
         val m = if (sleepEnabled && (asleep[i] || asleep[j])) 1.5f else 0f
-        val gelPair = fl(i) != 0f || fl(j) != 0f
+        val gelPair = shaped(i) || shaped(j)
         if (gelPair) {
             // elipsy: najpierw tani test na największych promieniach, potem promienie wzdłuż linii środków
             val rm = rMax(i) + rMax(j)
@@ -749,7 +765,7 @@ class PhysicsWorld {
         val dy = y[c] - qy
         val d2 = dx * dx + dy * dy
         var rad = r[c]
-        if (d2 > 1e-6f && fl(c) != 0f) {
+        if (d2 > 1e-6f && shaped(c)) {
             val dd = sqrt(d2)
             rad = extent(c, dx / dd, dy / dd)
         }
@@ -992,8 +1008,12 @@ class PhysicsWorld {
             val ay = ey(i)
             val arm = if (isBox(i)) 0f else min(ax, ay)
             if (!isBox(i) && rc > r[i]) corner(i, rc)
-            val minX = left + ax; val maxX = max(minX, right - ax)
-            val minY = top + ay; val maxY = max(minY, bottom - ay)
+            // kropla: każda ściana liczy swój najdalszy punkt obrysu (kształt nie jest symetryczny)
+            val sh = shaped(i)
+            val minX = left + (if (sh) support(i, -1f, 0f) else ax)
+            val maxX = max(minX, right - (if (sh) support(i, 1f, 0f) else ax))
+            val minY = top + (if (sh) support(i, 0f, -1f) else ay)
+            val maxY = max(minY, bottom - (if (sh) support(i, 0f, 1f) else ay))
             if (sleepEnabled && asleep[i]) {
                 // śpiące przy ścianie: tylko styk (podparcie), bez ruchu
                 if (x[i] < minX + 1.5f) { contacts[i]++; noteSupport(i, -1f, 0f) }

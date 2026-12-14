@@ -43,6 +43,10 @@ class Prefs(ctx: Context) {
     var bounce: Float
         get() = f("bounce", 0.45f); set(v) = putF("bounce", v)
 
+    /** ultra-żel: wodnistość (suwak testowy) */
+    var wateriness: Float
+        get() = f("wateriness", 0.6f); set(v) = putF("wateriness", v)
+
     /** ultra-żel: ikony na pulpicie rozpływają się i leżą warstwami */
     var ultraGel: Boolean
         get() = b("ultra_gel", false); set(v) = putB("ultra_gel", v)

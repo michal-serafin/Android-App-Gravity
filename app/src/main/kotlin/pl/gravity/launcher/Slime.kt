@@ -1,0 +1,486 @@
+package pl.gravity.launcher
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+/**
+ * Slime: każda ikona ma [K] promieni-sprężyn rozłożonych równo wokół środka (w osiach ekranu),
+ * sprzężonych z sąsiadami. Promień k = r · m[k]. Uderzenie spłaszcza kroplę wzdłuż normalnej
+ * i wypycha boki, sąsiedzi przenoszą falę dookoła, pole powierzchni zostaje stałe – stąd organiczne,
+ * nieregularne drgania zamiast owalu.
+ *
+ *  - [amount] (squishiness): zwykłe ikony – fala w małym zakresie, rysowana wygięciem bitmapy na siatce,
+ *  - [water] (ultra-żel, pulpit): kropla ma własny nieregularny kształt (kilka harmonicznych), leżąc rozlewa
+ *    się – szeroka podstawa z „ramionami”, kopuła u góry – i tak samo liczą ją zderzenia, ściany i dotyk.
+ *
+ * Gdy wszystko leży i nic nie drga, nic się nie liczy (Simulation usypia).
+ */
+class Slime(private val world: PhysicsWorld, private val density: Float) {
+
+    var amount = 0.5f
+    /** woda: 0 = gęsty żel, 1 = prawie woda (rozlewa się szerzej, miększa, dłużej faluje) */
+    var wateriness = 0.6f
+    var water = false
+        set(v) {
+            field = v
+            world.gel = v
+            world.shape = if (v) this else null
+        }
+
+    private var n = -1
+    private var m = FloatArray(0)      // n*K: mnożnik promienia
+    private var mv = FloatArray(0)     // n*K: jego prędkość
+    private var tgt = FloatArray(0)    // n*K: kształt docelowy (spoczynkowy)
+    private var seed = FloatArray(0)   // n*K: własna nieregularność kropli (woda)
+    private var rest = FloatArray(0)   // 0…1: kropla leży
+    private var flat = FloatArray(0)   // spłaszczenie wzdłuż grawitacji
+    private var flatT = FloatArray(0)  // jego cel
+    private var lying = BooleanArray(0) // stan „leży” z histerezą
+    private var airT = FloatArray(0)    // czas bez styku
+    private var maxM = FloatArray(0)
+    private var deformed = BooleanArray(0)
+    var busy = false
+        private set
+    /** pierwsza klatka po przydziale: kształt od razu = docelowy */
+    private var fresh = false
+
+    val active get() = water || amount > 0.001f
+
+    /** kopia kształtów (bez dynamiki) dla strony odłączonej od fizyki; oś „dołu” z chwili zamrożenia */
+    var frozenUx = 0f
+        private set
+    var frozenUy = 1f
+        private set
+
+    fun frozenCopy(): Slime {
+        val c = Slime(world, density)
+        c.n = n
+        c.m = m.copyOf()
+        c.maxM = maxM.copyOf()
+        c.deformed = deformed.copyOf()
+        c.frozenUx = world.gux
+        c.frozenUy = world.guy
+        return c
+    }
+
+    // diagnostyka: dlaczego nie zasypia
+    var dRest = 0; var dFlat = 0; var dShape = 0
+
+    private fun ensure() {
+        val c = world.n
+        if (c == n) return
+        n = c
+        m = FloatArray(c * K) { 1f }
+        mv = FloatArray(c * K)
+        tgt = FloatArray(c * K) { 1f }
+        seed = FloatArray(c * K)
+        // nowy świat (np. zmiana pulpitu): krople startują już rozlane, bez ponownego „topnienia” od kuli
+        rest = FloatArray(c) { 1f }
+        flat = FloatArray(c) { 0.22f + 0.6f * wateriness }
+        flatT = flat.copyOf()
+        lying = BooleanArray(c) { true }
+        airT = FloatArray(c)
+        fresh = true
+        maxM = FloatArray(c) { 1f }
+        deformed = BooleanArray(c)
+        val rnd = java.util.Random(c * 7919L + 17)
+        for (i in 0 until c) {
+            // każda kropla inna: 2., 3. i 5. harmoniczna o losowych fazach (miękkie, „gumowe” wybrzuszenia)
+            val p2 = rnd.nextFloat() * 6.283f; val p3 = rnd.nextFloat() * 6.283f; val p5 = rnd.nextFloat() * 6.283f
+            val a2 = 0.025f + 0.02f * rnd.nextFloat()
+            val a3 = 0.02f + 0.02f * rnd.nextFloat()
+            val a5 = 0.008f + 0.01f * rnd.nextFloat()
+            for (k in 0 until K) {
+                val ph = ANG[k]
+                seed[i * K + k] = a2 * cos(2 * ph + p2) + a3 * cos(3 * ph + p3) + a5 * cos(5 * ph + p5)
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- kształt docelowy (woda)
+
+    /** kształt spoczynkowy kropli [i] w osiach ekranu; pole = pole koła r (średnia m² = 1) */
+    private fun buildTarget(i: Int) {
+        val w = world
+        val b = i * K
+        if (!water || w.isBox(i)) {
+            for (k in 0 until K) tgt[b + k] = 1f
+            return
+        }
+        val ux = w.gux; val uy = w.guy          // „w dół”
+        val f = flat[i]
+        val ea = 1f + f                         // półoś w poprzek
+        val eb = 1f / (1f + f)                  // półoś wzdłuż grawitacji
+        val re = rest[i]
+        var sum2 = 0f
+        for (k in 0 until K) {
+            val dx = COS[k]; val dy = SIN[k]
+            val along = dx * ux + dy * uy        // 1 = prosto w dół
+            val across = -dx * uy + dy * ux
+            var r = 1f / sqrt((across / ea) * (across / ea) + (along / eb) * (along / eb))
+            // kąt od „dołu”: 0 = dół, π = góra
+            val fromDown = kotlin.math.acos(along.coerceIn(-1f, 1f))
+            // leżąca kropla rozlewa się: jedna szeroka, płaska podstawa (plateau od dołu do ~65°, bez dołka
+            // pośrodku – wcześniejsze dwa garby po bokach dawały dwa płaty), wyżej łagodne „ramiona”; góra bez wcięć
+            val wt = wateriness
+            val base = exp(-(fromDown / 1.2f).let { val q = it * it; q * q })
+            val arm = exp(-((fromDown - 1.75f) / 0.45f).let { it * it })
+            r *= 1f + re * ((0.1f + 0.2f * wt) * base + (0.02f + 0.03f * wt) * arm)
+            r *= 1f + seed[b + k] * (0.6f + 0.4f * re)
+            tgt[b + k] = r
+            sum2 += r * r
+        }
+        convex(tgt, null, b)
+        sum2 = 0f
+        for (k in 0 until K) sum2 += tgt[b + k] * tgt[b + k]
+        val norm = 1f / sqrt(sum2 / K)
+        for (k in 0 until K) tgt[b + k] *= norm
+    }
+
+    /**
+     * Bez fałd: punkt obrysu nie może zapaść się do środka poza cięciwę między sąsiadami (lekka tolerancja
+     * zostawia miękkie falowanie). To usuwa „wciętą” oś przy mocnym ściśnięciu.
+     */
+    private fun convex(arr: FloatArray, vel: FloatArray?, b: Int) {
+        repeat(2) {
+            for (k in 0 until K) {
+                val m1 = arr[b + (k + K - 1) % K]
+                val m2 = arr[b + (k + 1) % K]
+                val lim = 2f * m1 * m2 * COSD / (m1 + m2) * 0.985f
+                if (arr[b + k] < lim) {
+                    arr[b + k] = lim
+                    if (vel != null && vel[b + k] < 0f) vel[b + k] = 0f
+                }
+            }
+        }
+    }
+
+    private val lim = FloatArray(K)
+
+    /**
+     * Woda: kropla dostaje miejsce aż do płaszczyzny w pół drogi (wg promieni) do każdego sąsiada, do ścian
+     * i do widżetów – tam spłaszcza się we wspólną ściankę; brakującą powierzchnię oddaje wolnym bokom (wydyma się).
+     */
+    private fun squeeze(i: Int) {
+        val w = world
+        val b = i * K
+        val x = w.x[i]; val y = w.y[i]
+        val r = w.r[i]
+        for (k in 0 until K) lim[k] = 3f
+        fun plane(nx: Float, ny: Float, dist: Float) {
+            for (k in 0 until K) {
+                val c = COS[k] * nx + SIN[k] * ny
+                if (c > 0.02f) {
+                    val l = dist / (c * r)
+                    if (l < lim[k]) lim[k] = l
+                }
+            }
+        }
+        for (j in 0 until n) {
+            if (j == i) continue
+            val dx = w.x[j] - x; val dy = w.y[j] - y
+            if (w.isBox(j)) {
+                // najbliższy punkt (obróconego) prostokąta widżetu
+                val cs = cos(w.ang[j]); val sn = sin(w.ang[j])
+                val lx = (-dx) * cs + (-dy) * sn
+                val ly = -(-dx) * sn + (-dy) * cs
+                val qlx = lx.coerceIn(-w.hw[j], w.hw[j]); val qly = ly.coerceIn(-w.hh[j], w.hh[j])
+                val qx = w.x[j] + qlx * cs - qly * sn - x
+                val qy = w.y[j] + qlx * sn + qly * cs - y
+                val d = hypot(qx, qy)
+                if (d < 1e-3f || d > r * 2.5f) continue
+                plane(qx / d, qy / d, d)
+            } else {
+                val d = hypot(dx, dy)
+                val rj = w.r[j]
+                if (d < 1e-3f || d > (r + rj) * 1.6f) continue
+                plane(dx / d, dy / d, d * r / (r + rj))
+            }
+        }
+        // ściany i podłoga
+        plane(-1f, 0f, x - w.left)
+        plane(1f, 0f, w.right - x)
+        plane(0f, -1f, y - w.top)
+        plane(0f, 1f, w.bottom - y)
+        // przycięcie + oddanie brakującej powierzchni wolnym bokom (kilka przejść)
+        repeat(4) {
+            var all = 0f
+            var free = 0f
+            for (k in 0 until K) {
+                if (tgt[b + k] > lim[k]) tgt[b + k] = lim[k]
+                val v = tgt[b + k] * tgt[b + k]
+                all += v
+                if (tgt[b + k] < lim[k] * 0.999f) free += v
+            }
+            val need = K.toFloat() - all
+            if (need <= 0.001f * K || free < 1e-3f) return@repeat
+            val s = sqrt((free + need) / free).coerceAtMost(1.35f)
+            for (k in 0 until K) if (tgt[b + k] < lim[k] * 0.999f) tgt[b + k] *= s
+        }
+        for (k in 0 until K) if (tgt[b + k] > lim[k]) tgt[b + k] = lim[k]
+        convex(tgt, null, b)
+    }
+
+    // ---------------------------------------------------------------- dynamika
+
+    /**
+     * „Leży” z histerezą: styk na granicy potrafi znikać co klatkę – bez tego kropla migała między
+     * leży / nie leży, kształt się zmieniał, styk znowu… i symulacja nigdy nie zasypiała.
+     */
+    private fun isLying(i: Int, dt: Float, strong: Boolean, slow: Float): Boolean {
+        val w = world
+        val sp = hypot(w.vx[i], w.vy[i])
+        if (w.touching(i)) airT[i] = 0f else airT[i] += dt
+        lying[i] = if (lying[i]) {
+            !(w.grabbed[i] || !strong || sp > slow * 1.8f || airT[i] > 0.3f)
+        } else {
+            !w.grabbed[i] && strong && w.touching(i) && sp < slow
+        }
+        return lying[i]
+    }
+
+    fun update(dt: Float) {
+        ensure()
+        val w = world
+        if (!active) {
+            if (busy) { m.fill(1f); mv.fill(0f); deformed.fill(false); maxM.fill(1f); busy = false }
+            return
+        }
+        val g = hypot(w.gx, w.gy)
+        val strong = g > 1f
+        val gRef = 9.81f * w.pxPerMeter
+        val slow = 260f * density
+        // zwykłe ikony: mały zakres; woda: pełny
+        val amp = if (water) 1f else amount * 1.25f * 0.55f
+        val om = OMEGA * (if (water) 0.95f - 0.6f * wateriness else 1f - 0.2f * amount)
+        val kS = om * om
+        val cD = 2f * (if (water) DAMP * (1.25f - 0.6f * wateriness) else DAMP) * om
+        val kL = kS * COUPLE
+        val minHit = 140f * density
+        var any = false
+        dRest = 0; dFlat = 0; dShape = 0
+        val h = dt / 2f
+        for (i in 0 until n) {
+            if (w.isBox(i)) continue
+            val b = i * K
+            // --- woda: spłaszczenie i rozlewanie leżącej kropli (płynne, bez skoków)
+            if (water) {
+                val ly = isLying(i, dt, strong, slow)
+                rest[i] += ((if (ly) 1f else 0f) - rest[i]) * min(1f, 3.5f * dt)
+                val wf = 0.22f + 0.6f * wateriness      // spłaszczenie leżącej kropli
+                val ft = if (w.grabbed[i]) 0.04f else 0.08f + (wf - 0.08f) * rest[i] * min(1f, g / (0.03f * gRef) + 0.3f)
+                flatT[i] = ft
+                flat[i] += (ft - flat[i]) * min(1f, (if (w.grabbed[i]) 9f else 2.8f) * dt)
+                if (abs(flat[i] - ft) < 0.003f) flat[i] = ft
+            } else {
+                // zwykła galaretka: leżąc lekko osiada pod własnym ciężarem (zależnie od siły grawitacji)
+                val ly = isLying(i, dt, strong, slow)
+                rest[i] += ((if (ly) 1f else 0f) - rest[i]) * min(1f, 3.5f * dt)
+            }
+            buildTarget(i)
+            if (water) squeeze(i)
+            if (fresh) for (k in 0 until K) { m[b + k] = tgt[b + k]; mv[b + k] = 0f }
+            if (!water && rest[i] > 0.01f && strong) {
+                // osiadanie: spłaszczenie wzdłuż grawitacji, maks. ~7% przy pełnej ziemskiej i 100%
+                val sag = rest[i] * min(1f, g / gRef) * 0.07f * amp / 0.69f
+                val ux = w.gx / g; val uy = w.gy / g
+                for (k in 0 until K) {
+                    val c = COS[k] * ux + SIN[k] * uy
+                    tgt[b + k] *= 1f - sag * (c * c - 0.5f) * 2f
+                }
+            }
+            // --- uderzenie: spłaszczenie wzdłuż normalnej, boki wypchnięte (wzór cos² – pole bez zmian)
+            val hv = w.hitV[i]
+            if (hv > minHit) {
+                val nl = hypot(w.hitNx[i], w.hitNy[i])
+                if (nl > 0.01f) {
+                    val nx = w.hitNx[i] / nl; val ny = w.hitNy[i] / nl
+                    // już mocno ściśnięta (np. dociśnięta widżetem) – kolejne uderzenia nie pogłębiają ściśnięcia
+                    val cur = 1f - multAt(i, atan2(ny, nx))
+                    val room = (1f - cur / 0.35f).coerceIn(0f, 1f)
+                    val kick = min(1f, (hv - minHit) / (2600f * density)) * MAX_KICK * amp * om * room
+                    // pierwszy „rzut” mocniejszy, z drobną losową asymetrią – fala nie jest idealnie symetryczna
+                    for (k in 0 until K) {
+                        val c = COS[k] * nx + SIN[k] * ny
+                        mv[b + k] -= kick * (c * c - 0.5f) * 2f * (1f + 0.25f * seed[b + ((k + 3) % K)] * 10f)
+                    }
+                }
+            }
+            // --- sprężyny: do kształtu + z sąsiadami (fala obiega kroplę), 2 podkroki
+            repeat(2) {
+                for (k in 0 until K) {
+                    val j = b + k
+                    val prev = b + (k + K - 1) % K
+                    val next = b + (k + 1) % K
+                    // sąsiedzi sprzężeni przez odchyłkę od kształtu: fala obiega kroplę, a spoczynek = dokładnie kształt
+                    val dj = m[j] - tgt[j]
+                    val a = -kS * dj + kL * ((m[prev] - tgt[prev]) + (m[next] - tgt[next]) - 2f * dj) - cD * mv[j]
+                    mv[j] += a * h
+                }
+                for (k in 0 until K) {
+                    val j = b + k
+                    m[j] = (m[j] + mv[j] * h).coerceIn(0.35f, 2.2f)
+                }
+            }
+            convex(m, mv, b)
+            // --- pole powierzchni stałe (łagodnie, żeby nie dodawać energii)
+            var s2 = 0f
+            var t2 = 0f
+            for (k in 0 until K) { s2 += m[b + k] * m[b + k]; t2 += tgt[b + k] * tgt[b + k] }
+            if (s2 > 1e-4f) {
+                val corr = 1f + 0.5f * (sqrt(t2 / s2) - 1f)
+                for (k in 0 until K) m[b + k] *= corr
+            }
+            // --- czy coś jeszcze drga
+            var mx = 0f
+            var dev = 0f
+            var moving = false
+            for (k in 0 until K) {
+                val j = b + k
+                mx = max(mx, m[j])
+                dev = max(dev, abs(m[j] - 1f))
+                if (abs(m[j] - tgt[j]) > 0.003f || abs(mv[j]) > 0.03f) { if (!moving) dShape++; moving = true }
+            }
+            if (!moving) {
+                // dociągnij do kształtu i zatrzymaj (inaczej mikrodrgania trzymałyby symulację)
+                for (k in 0 until K) { m[b + k] = tgt[b + k]; mv[b + k] = 0f }
+            }
+            // „leży” dociąga się do 0/1 i staje (bez tego wykładnicze dochodzenie trzymałoby symulację)
+            if (rest[i] < 0.01f) rest[i] = 0f else if (rest[i] > 0.99f) rest[i] = 1f
+            if (water && flat[i] != flatT[i]) { moving = true; dFlat++ }
+            if (rest[i] != 0f && rest[i] != 1f) { moving = true; dRest++ }
+            maxM[i] = mx
+            deformed[i] = dev > 0.004f
+            if (moving) any = true
+        }
+        busy = any
+        fresh = false
+    }
+
+    // ---------------------------------------------------------------- odczyt kształtu
+
+    fun isDeformed(i: Int) = i < deformed.size && deformed[i]
+
+    fun maxMult(i: Int) = if (i < maxM.size) maxM[i] else 1f
+
+    /** mnożnik promienia w kierunku kąta [phi] (osie ekranu), liniowo między sprężynami */
+    fun multAt(i: Int, phi: Float): Float {
+        if (i >= n) return 1f
+        var u = phi / STEP
+        u -= kotlin.math.floor(u / K) * K
+        val k0 = u.toInt() % K
+        val k1 = (k0 + 1) % K
+        val f = u - u.toInt()
+        val b = i * K
+        return m[b + k0] * (1f - f) + m[b + k1] * f
+    }
+
+    /** podparcie (najdalszy punkt obrysu w kierunku n) jako mnożnik r – do ścian */
+    fun support(i: Int, nx: Float, ny: Float): Float {
+        if (i >= n) return 1f
+        val b = i * K
+        var best = 0f
+        for (k in 0 until K) {
+            val d = m[b + k] * (COS[k] * nx + SIN[k] * ny)
+            if (d > best) best = d
+        }
+        return best
+    }
+
+    /** gładki obrys (Catmull-Rom przez punkty sprężyn) w osiach ekranu */
+    fun outline(i: Int, cx: Float, cy: Float, r: Float, out: Path) {
+        out.rewind()
+        if (i >= n) { out.addCircle(cx, cy, r, Path.Direction.CW); return }
+        val b = i * K
+        val px = tmpX; val py = tmpY
+        for (k in 0 until K) {
+            px[k] = cx + COS[k] * r * m[b + k]
+            py[k] = cy + SIN[k] * r * m[b + k]
+        }
+        out.moveTo(px[0], py[0])
+        for (k in 0 until K) {
+            val k0 = (k + K - 1) % K; val k2 = (k + 1) % K; val k3 = (k + 2) % K
+            out.cubicTo(
+                px[k] + (px[k2] - px[k0]) / 6f, py[k] + (py[k2] - py[k0]) / 6f,
+                px[k2] - (px[k3] - px[k]) / 6f, py[k2] - (py[k3] - py[k]) / 6f,
+                px[k2], py[k2],
+            )
+        }
+        out.close()
+    }
+
+    private val tmpX = FloatArray(K)
+    private val tmpY = FloatArray(K)
+    private val verts = FloatArray((GRID + 1) * (GRID + 1) * 2)
+
+    /**
+     * Bitmapa ikony wygięta jak galaretka: siatka [GRID]×[GRID], każdy węzeł odsunięty promieniowo
+     * od środka ciała (ccx, ccy) o mnożnik kształtu; [factor] = jaka część odkształcenia trafia w ikonę,
+     * [angOff] = obrót widoku (kąty sprężyn są w osiach ekranu).
+     */
+    fun drawWarped(
+        canvas: Canvas, bmp: Bitmap, left: Float, top: Float, size: Float,
+        ccx: Float, ccy: Float, angOff: Float, i: Int, factor: Float, paint: Paint,
+    ) {
+        var p = 0
+        for (gy in 0..GRID) for (gx in 0..GRID) {
+            val x = left + size * gx / GRID
+            val y = top + size * gy / GRID
+            val dx = x - ccx; val dy = y - ccy
+            val mm = if (abs(dx) + abs(dy) < 0.01f) 1f else 1f + factor * (multAt(i, atan2(dy, dx) + angOff) - 1f)
+            verts[p++] = ccx + dx * mm
+            verts[p++] = ccy + dy * mm
+        }
+        canvas.drawBitmapMesh(bmp, GRID, GRID, verts, 0, null, 0, paint)
+    }
+
+    private val vertsF = FloatArray((GRID_F + 1) * (GRID_F + 1) * 2)
+
+    /**
+     * Woda: cała ikona rozciągnięta na obrys kropli – okrąg wpisany w ikonę (jej treść) trafia dokładnie
+     * na brzeg kropli, rogi bitmapy (przezroczyste) wychodzą poza nią. (cx, cy, r) = ciało w fizyce.
+     */
+    fun drawFilled(canvas: Canvas, bmp: Bitmap, cx: Float, cy: Float, r: Float, i: Int, paint: Paint) {
+        val half = 0.5f
+        val content = 0.46f                     // promień treści ikony (jak w IconCache) względem boku
+        var p = 0
+        for (gy in 0..GRID_F) for (gx in 0..GRID_F) {
+            val u = gx.toFloat() / GRID_F - half
+            val v = gy.toFloat() / GRID_F - half
+            val rho = sqrt(u * u + v * v)
+            if (rho < 1e-4f) { vertsF[p++] = cx; vertsF[p++] = cy; continue }
+            val rr = r * multAt(i, atan2(v, u)) * (rho / content)
+            vertsF[p++] = cx + u / rho * rr
+            vertsF[p++] = cy + v / rho * rr
+        }
+        canvas.drawBitmapMesh(bmp, GRID_F, GRID_F, vertsF, 0, null, 0, paint)
+    }
+
+    companion object {
+        private const val GRID_F = 14
+        const val K = 20
+        private const val GRID = 8
+        private val STEP = (2 * PI / K).toFloat()
+        private val ANG = FloatArray(K) { it * STEP }
+        private val COS = FloatArray(K) { cos(it * STEP) }
+        private val SIN = FloatArray(K) { sin(it * STEP) }
+        private val COSD = cos(STEP)
+        /** ~4 Hz, słabo tłumione; sprzężenie z sąsiadami przenosi falę dookoła */
+        private val OMEGA = (2 * PI * 4.2).toFloat()
+        private const val DAMP = 0.16f
+        private const val COUPLE = 0.55f
+        private const val MAX_KICK = 0.5f
+    }
+}

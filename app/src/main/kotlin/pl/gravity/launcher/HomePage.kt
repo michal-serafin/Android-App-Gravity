@@ -298,6 +298,7 @@ class HomePage(ctx: Context, private val host: Host) : ViewGroup(ctx), Simulatio
     // ================================================================== tryb grawitacji
 
     fun enterGravity(s: Simulation) {
+        frozen = null
         returnAnim?.cancel()
         returnAnim = null
         sim = s
@@ -332,6 +333,8 @@ class HomePage(ctx: Context, private val host: Host) : ViewGroup(ctx), Simulatio
     /** odłącz od fizyki, ale zostaw ikony tam, gdzie leżą (np. przy przejściu na inny pulpit) */
     fun detachGravity() {
         val s = sim ?: return
+        // woda: strona zostaje z kroplami w takim kształcie, w jakim leżały (ikony widoków dalej ukryte)
+        if (s.slime.water) frozen = s.slime.frozenCopy() else clearSquish()
         if (s.listener === this) s.listener = null
         sim = null
         releaseAllGrabs(s)
@@ -356,6 +359,7 @@ class HomePage(ctx: Context, private val host: Host) : ViewGroup(ctx), Simulatio
             sim = null
             releaseAllGrabs(s)
         }
+        frozen = null
         clearSquish()
         invalidate()   // bez warstwy wody
         if (!animate) {
@@ -403,9 +407,25 @@ class HomePage(ctx: Context, private val host: Host) : ViewGroup(ctx), Simulatio
                 v.scaleY = v.scaleX
             }
             applySquish(i, v)
+            // galaretka: ikona wygina się razem z kroplą (w wodzie część odkształcenia – ikona ma zostać czytelna)
+            if (v is IconView) {
+                val sl = sim?.slime
+                // woda: ikonę rysuje strona (rozciągniętą na kroplę) – sam widok nic nie rysuje
+                val hide = sl != null && sl.water
+                if (v.hiddenInWater != hide) { v.hiddenInWater = hide; v.invalidate() }
+                val on = sl != null && sl.active && !hide && sl.isDeformed(i)
+                if (on) {
+                    v.slime = sl; v.slimeIndex = i
+                    v.slimeFactor = if (sl!!.water) 0.45f else 1f
+                    v.invalidate()
+                } else if (v.slime != null) {
+                    v.slime = null
+                    v.invalidate()
+                }
+            }
         }
         // woda: warstwa cieczy pod ikonami rysuje się od nowa co klatkę
-        if (sim?.squish?.gel == true) invalidate()
+        if (sim?.slime?.water == true) invalidate()
     }
 
     // ---- woda (ultra-żel): tło każdej ikony wypełnia jej hitbox, a stykające się krople zlewają się w jedną ciecz
@@ -413,6 +433,9 @@ class HomePage(ctx: Context, private val host: Host) : ViewGroup(ctx), Simulatio
     private val gooPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val gooColors = HashMap<String, Int>()
     private val gooM = android.graphics.Matrix()
+    private val gooPath = android.graphics.Path()
+    private val glossPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt() }
+    private val glossRect = RectF()
 
     /** kolor tła ikony: średnia nieprzezroczystych próbek na okręgu blisko krawędzi */
     private fun gooColor(v: IconView): Int {
@@ -437,41 +460,68 @@ class HomePage(ctx: Context, private val host: Host) : ViewGroup(ctx), Simulatio
         return col
     }
 
+    private val waterPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+
+    /** woda: ikona rozciągnięta na cały obrys kropli (= hitbox), podpis na środku na niej, połysk na wierzchu */
+    /** strona odłączona od fizyki (inny pulpit na wierzchu): zamrożone kształty kropli – rysujemy je dalej */
+    private var frozen: Slime? = null
+
     private fun drawGoo(canvas: Canvas) {
-        if (android.os.Build.VERSION.SDK_INT < 31 || !canvas.isHardwareAccelerated) return
-        val s = sim ?: return
-        if (!s.squish.gel) return
-        val w = s.world
-        val node = gooNode ?: android.graphics.RenderNode("goo").also { nd ->
-            // rozmycie + próg przezroczystości = „metaballe”: bliskie krople łączą się mostkami, kolory się mieszają
-            val blur = 9f * density
-            val cm = android.graphics.ColorMatrix(floatArrayOf(
-                1f, 0f, 0f, 0f, 0f,
-                0f, 1f, 0f, 0f, 0f,
-                0f, 0f, 1f, 0f, 0f,
-                0f, 0f, 0f, 16f, -1402f,
-            ))
-            nd.setRenderEffect(android.graphics.RenderEffect.createChainEffect(
-                android.graphics.RenderEffect.createColorFilterEffect(android.graphics.ColorMatrixColorFilter(cm)),
-                android.graphics.RenderEffect.createBlurEffect(blur, blur, android.graphics.Shader.TileMode.DECAL),
-            ))
-            gooNode = nd
-        }
-        node.setPosition(0, 0, width, height)
-        val rc = node.beginRecording()
-        val n = minOf(w.n, itemViews.size)
+        val live = sim?.takeIf { it.slime.water }
+        val sl = live?.slime ?: frozen ?: return
+        val w = live?.world
+        val n = if (w != null) minOf(w.n, itemViews.size) else itemViews.size
+        val cache = context.iconCache
+        fun bx(i: Int): Float { val v = itemViews[i]; return w?.x?.get(i) ?: (v.left + v.width / 2f + v.translationX) }
+        fun by(i: Int): Float { val v = itemViews[i]; return w?.y?.get(i) ?: (v.top + v.height / 2f + v.translationY) }
+        fun br(i: Int): Float = w?.r?.get(i) ?: (itemViews[i] as IconView).bodyRadius
         for (i in 0 until n) {
             val v = itemViews[i]
             if (v !is IconView) continue
-            gooPaint.color = gooColor(v)
-            rc.save()
-            // ten sam kształt co hitbox i ikona: koło r przekształcone macierzą squish (spłaszczenie wody + drgania)
-            if (s.squish.fill(i, w.x[i], w.y[i], gooM)) rc.concat(gooM)
-            rc.drawCircle(w.x[i], w.y[i], w.r[i], gooPaint)
-            rc.restore()
+            val a = v.app ?: continue
+            val x = bx(i); val y = by(i); val r = br(i)
+            canvas.save()
+            // rozciąganie palcami / w locie (macierz squish) działa też na kroplę
+            if (live != null && live.squish.fill(i, x, y, gooM)) canvas.concat(gooM)
+            sl.drawFilled(canvas, cache.icon(a, v.iconPx), x, y, r, i, waterPaint)
+            if (v.showLabel) {
+                val lb = cache.label(a, v.iconPx)
+                canvas.drawBitmap(lb, x - lb.width / 2f, y - lb.height / 2f + r * 0.18f, waterPaint)
+            }
+            canvas.restore()
         }
-        node.endRecording()
-        canvas.drawRenderNode(node)
+        // połysk: miękkie odblaski na „kopule” (u góry po stronie światła) i mały refleks przy dole
+        val ux = w?.gux ?: sl.frozenUx
+        val uy = w?.guy ?: sl.frozenUy
+        val tx = -uy; val ty = ux
+        for (i in 0 until n) {
+            if (itemViews[i] !is IconView) continue
+            val x = bx(i); val y = by(i); val r = br(i)
+            fun gloss(dx0: Float, dy0: Float, at: Float, len: Float, thick: Float, alpha: Int) {
+                val l = hypot(dx0, dy0)
+                val dx = dx0 / l; val dy = dy0 / l
+                val rr = r * sl.multAt(i, kotlin.math.atan2(dy, dx)) * at
+                val px = x + dx * rr
+                val py = y + dy * rr
+                glossPaint.alpha = alpha
+                canvas.save()
+                canvas.rotate(Math.toDegrees(kotlin.math.atan2(dy, dx).toDouble()).toFloat() + 90f, px, py)
+                glossRect.set(px - len * r / 2f, py - thick * r / 2f, px + len * r / 2f, py + thick * r / 2f)
+                canvas.drawOval(glossRect, glossPaint)
+                canvas.restore()
+            }
+            // „góra-lewo” względem grawitacji: duży odblask + kropka obok, „dół-prawo”: słaby refleks
+            gloss(-ux * 0.78f + tx * 0.62f, -uy * 0.78f + ty * 0.62f, 0.8f, 0.42f, 0.13f, 0x70)
+            gloss(-ux * 0.35f + tx * 0.94f, -uy * 0.35f + ty * 0.94f, 0.84f, 0.09f, 0.08f, 0x80)
+            gloss(ux * 0.55f - tx * 0.83f, uy * 0.55f - ty * 0.83f, 0.84f, 0.26f, 0.08f, 0x40)
+        }
+    }
+
+    /** ultra-żel wyłączony: zwykłe ikony na wszystkich stronach */
+    fun clearWater() {
+        frozen = null
+        clearSquish()
+        invalidate()
     }
 
     private val squishM = android.graphics.Matrix()
@@ -494,6 +544,9 @@ class HomePage(ctx: Context, private val host: Host) : ViewGroup(ctx), Simulatio
     }
 
     private fun clearSquish() {
+        for (v in itemViews) if (v is IconView && (v.slime != null || v.hiddenInWater)) {
+            v.slime = null; v.hiddenInWater = false; v.invalidate()
+        }
         if (android.os.Build.VERSION.SDK_INT < 29) return
         for (v in itemViews) if (v.getTag(R.id.tag_squish) == true) {
             v.animationMatrix = null
