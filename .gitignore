@@ -1,0 +1,20 @@
+# Gradle / Android Studio
+.gradle/
+.kotlin/
+build/
+app/build/
+.idea/
+*.iml
+local.properties
+captures/
+.externalNativeBuild/
+.cxx/
+
+# podpisywanie – nigdy do repo
+keystore.properties
+*.jks
+*.keystore
+
+# system
+.DS_Store
+Thumbs.db

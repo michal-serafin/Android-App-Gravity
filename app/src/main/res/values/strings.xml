@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">Gravity Launcher</string>
+    <string name="settings_label">Gravity settings</string>
+    <string name="gesture_service_label">Gravity gestures</string>
+    <string name="gesture_service_desc">HyperOS-style navigation gestures while Gravity is your home screen: swipe in from the left or right edge – back; swipe up from the bottom – home; swipe up and hold – recent apps. The service does not read screen content or what you type. It places thin strips along the edges, triggers back / home / recents, and keeps in memory only the package name of the app in front, so that back from recent apps returns to it. For the card previews in the Gravity recent apps screen it takes a screenshot of the app you are leaving; previews are kept in memory only, never saved or sent.</string>
+</resources>

@@ -1,0 +1,185 @@
+package pl.gravity.launcher
+
+import android.content.Context
+import android.view.Choreographer
+import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.sqrt
+
+/**
+ * Pętla symulacji zsynchronizowana z vsync ekranu (Choreographer: 60/90/120 Hz).
+ * Działa tylko gdy [live] i coś się rusza – gdy wszystko leży, zatrzymuje się całkowicie
+ * (zero klatek, zero żyroskopu), a obudzić ją może dotyk albo przechył (tani akcelerometr).
+ */
+class Simulation(ctx: Context, private val sensors: SensorHub, private val name: String) :
+    Choreographer.FrameCallback, SensorHub.Client {
+
+    interface Listener {
+        /** przed krokiem fizyki (np. animacje promieni) */
+        fun onBeforeStep(dt: Float) {}
+        /** po kroku – odśwież widok */
+        fun onSimFrame()
+        /** coś jeszcze animuje -> nie usypiaj */
+        fun isSimBusy(): Boolean = false
+    }
+
+    val world = PhysicsWorld()
+    var listener: Listener? = null
+    var onActiveChanged: ((Boolean) -> Unit)? = null
+
+    var gravityStrength = 1f
+    /** siła reakcji na ruch telefonu (szarpnięcia, obrót w płaszczyźnie ekranu); 1 = pełna fizyka, 0 = brak */
+    var motionStrength = 1f
+    var shakeGain = 1f
+
+    var live = false
+        private set
+    var running = false
+        private set
+    override val sensorLive get() = live
+    override val sensorRunning get() = running
+
+    private val density = ctx.resources.displayMetrics.density
+    private val appCtx: Context = ctx.applicationContext
+    private val basePpm: Float = run {
+        val dm = ctx.resources.displayMetrics
+        val dpi = if (dm.ydpi in 120f..900f) dm.ydpi else dm.densityDpi.toFloat()
+        dpi / 0.0254f * 0.3f
+    }
+    private val choreographer = Choreographer.getInstance()
+    private var lastFrameNs = 0L
+    private var checkTimer = 0f
+    private var checkX = FloatArray(0)
+    private var checkY = FloatArray(0)
+
+    init {
+        sensors.register(this)
+    }
+
+    fun setLive(v: Boolean) {
+        if (live == v) return
+        live = v
+        if (v) {
+            sensors.refresh()
+            wake()
+        } else {
+            stop()
+            sensors.refresh()
+        }
+    }
+
+    fun wake() {
+        if (!live || running || world.n == 0) return
+        running = true
+        lastFrameNs = 0L
+        resetSleepCheck()
+        sensors.refresh()
+        choreographer.postFrameCallback(this)
+        onActiveChanged?.invoke(true)
+    }
+
+    fun stop() {
+        if (!running) return
+        running = false
+        choreographer.removeFrameCallback(this)
+        sensors.refresh()
+        onActiveChanged?.invoke(false)
+    }
+
+    override fun onWakeMotion() = wake()
+
+    override fun doFrame(frameTimeNanos: Long) {
+        if (!running) return
+        val dt = if (lastFrameNs == 0L) 1f / 120f else ((frameTimeNanos - lastFrameNs) / 1e9f).coerceIn(0.0005f, 1f / 30f)
+        lastFrameNs = frameTimeNanos
+        listener?.onBeforeStep(dt)
+        feedInputs()
+        world.impactMin = 320f * density
+        world.step(dt)
+        if (world.impactMax > 0f) {
+            // 0 przy progu, 1 przy mocnym rzucie
+            Haptics.impact(appCtx, ((world.impactMax - world.impactMin) / (2200f * density)).coerceIn(0f, 1f))
+            world.impactMax = 0f
+        }
+        listener?.onSimFrame()
+        if (checkSleep(dt)) stop() else choreographer.postFrameCallback(this)
+    }
+
+    private fun dead(v: Float, z: Float) = if (abs(v) <= z) 0f else v - Math.signum(v) * z
+
+    private fun feedInputs() {
+        val w = world
+        val ppm = basePpm
+        w.pxPerMeter = ppm
+        val k = ppm * gravityStrength
+        val g = sensors.gravity
+        // odczyt czujnika wskazuje "w górę"; ciała przyspieszają przeciwnie. ekran: x bez zmian, y odwrócone
+        w.gx = -g[0] * k
+        w.gy = g[1] * k
+        // docisk do szyby (tarcie) zawsze dodatni – także przy ujemnej grawitacji
+        w.gz = abs(g[2] * k)
+        // reakcja na ruch telefonu – osobny suwak (przy delikatnej grawitacji pełna siła szarpnięć „rzuca” ikonami)
+        val motion = motionStrength
+        val la = sensors.linear
+        val m = sqrt(la[0] * la[0] + la[1] * la[1] + la[2] * la[2])
+        val f = if (m > 0.35f) (m - 0.35f) / m else 0f
+        w.shakeX = -la[0] * f * ppm * shakeGain * motion
+        w.shakeY = la[1] * f * ppm * shakeGain * motion
+        w.motionGain = motion
+        // przechył w przód/tył i na boki: obrót jest wokół nadgarstka, nie środka ekranu – siła odśrodkowa
+        // z tych osi byłaby sztuczna, więc liczy się tylko obrót w płaszczyźnie ekranu (oś z)
+        w.omega[0] = 0f; w.omega[1] = 0f
+        w.alpha[0] = 0f; w.alpha[1] = 0f
+        w.omega[2] = dead(sensors.omega[2], 0.06f)
+        w.alpha[2] = dead(sensors.alpha[2], 1.5f)
+        w.restThreshold = max(70f * density, hypot(w.gx, w.gy) / 480f * 2.5f)
+        // stos (gdy śpi) budzi dopiero zmiana przechyłu o ok. 6° pełnej grawitacji
+        w.wakeAccel = 0.1f * android.hardware.SensorManager.GRAVITY_EARTH * k
+        w.maxSpeed = 9000f * density
+    }
+
+    fun resetSleepCheck() {
+        checkTimer = 0f
+        checkX = world.x.copyOf(world.n)
+        checkY = world.y.copyOf(world.n)
+    }
+
+    private fun checkSleep(dt: Float): Boolean {
+        val w = world
+        var grabbed = false
+        for (i in 0 until w.n) if (w.grabbed[i]) {
+            grabbed = true
+            break
+        }
+        if (grabbed || listener?.isSimBusy() == true) {
+            checkTimer = 0f
+            return false
+        }
+        checkTimer += dt
+        if (checkTimer < 0.4f) return false
+        if (checkX.size != w.n) {
+            resetSleepCheck()
+            return false
+        }
+        var maxD = 0f
+        var maxAv = 0f
+        for (i in 0 until w.n) {
+            val d = abs(w.x[i] - checkX[i]) + abs(w.y[i] - checkY[i])
+            if (d > maxD) maxD = d
+            val a = abs(w.av[i])
+            if (a > maxAv) maxAv = a
+        }
+        resetSleepCheck()
+        val calm = len(sensors.linear) < 0.8f && len(sensors.omega) < 0.4f
+        if (maxD < 2f * density && maxAv < 0.6f && calm) {
+            w.stopAll()
+            return true
+        }
+        return false
+    }
+
+    private fun len(v: FloatArray) = sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
+
+    override fun toString() = "Simulation($name)"
+}
