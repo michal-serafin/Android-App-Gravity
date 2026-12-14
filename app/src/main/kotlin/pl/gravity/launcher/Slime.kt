@@ -133,8 +133,9 @@ class Slime(private val world: PhysicsWorld, private val density: Float) {
         // lot: kształt łezki – ogon z tyłu (przeciwnie do ruchu), przód okrągły; długość ogona rośnie z prędkością
         val vx = w.vx[i]; val vy = w.vy[i]
         val sp = hypot(vx, vy)
-        val minSp = 320f * density
-        val tear = if (sp > minSp && re < 0.5f) min(1f, (sp - minSp) / (2600f * density)) * (0.35f + 0.25f * wt) * (1f - re * 2f) else 0f
+        // próg niski – przy słabej grawitacji pulpitu krople spadają wolno, a łezka ma być widać od razu
+        val minSp = 110f * density
+        val tear = if (sp > minSp) min(1f, (sp - minSp) / (1100f * density)) * (0.4f + 0.3f * wt) * (1f - re) else 0f
         val mx = if (sp > 1e-3f) vx / sp else 0f
         val my = if (sp > 1e-3f) vy / sp else 0f
         var sum2 = 0f
@@ -275,7 +276,7 @@ class Slime(private val world: PhysicsWorld, private val density: Float) {
         val sp = hypot(w.vx[i], w.vy[i])
         if (w.touching(i)) airT[i] = 0f else airT[i] += dt
         lying[i] = if (lying[i]) {
-            !(w.grabbed[i] || !strong || sp > slow * 1.8f || airT[i] > 0.3f)
+            !(w.grabbed[i] || !strong || sp > slow * 1.8f || airT[i] > 0.12f)
         } else {
             !w.grabbed[i] && strong && w.touching(i) && sp < slow
         }
@@ -310,7 +311,8 @@ class Slime(private val world: PhysicsWorld, private val density: Float) {
             // --- woda: spłaszczenie i rozlewanie leżącej kropli (płynne, bez skoków)
             if (water) {
                 val ly = isLying(i, dt, strong, slow)
-                rest[i] += ((if (ly) 1f else 0f) - rest[i]) * min(1f, 3.5f * dt)
+                // oderwanie od podłoża szybko (łezka od razu), osiadanie wolniej
+                rest[i] += ((if (ly) 1f else 0f) - rest[i]) * min(1f, (if (ly) 3.5f else 9f) * dt)
                 val wf = 0.22f + 0.6f * wt              // spłaszczenie leżącej kropli
                 val ft = if (w.grabbed[i]) 0.04f else 0.08f + (wf - 0.08f) * rest[i] * min(1f, g / (0.03f * gRef) + 0.3f)
                 flatT[i] = ft
@@ -319,7 +321,8 @@ class Slime(private val world: PhysicsWorld, private val density: Float) {
             } else {
                 // zwykła galaretka: leżąc lekko osiada pod własnym ciężarem (zależnie od siły grawitacji)
                 val ly = isLying(i, dt, strong, slow)
-                rest[i] += ((if (ly) 1f else 0f) - rest[i]) * min(1f, 3.5f * dt)
+                // oderwanie od podłoża szybko (łezka od razu), osiadanie wolniej
+                rest[i] += ((if (ly) 1f else 0f) - rest[i]) * min(1f, (if (ly) 3.5f else 9f) * dt)
             }
             if (water) {
                 // plusk: mocne uderzenie rozpłaszcza kroplę w placek wzdłuż powierzchni; zbiera się powoli
@@ -429,11 +432,16 @@ class Slime(private val world: PhysicsWorld, private val density: Float) {
         if (i >= n) return 1f
         var u = phi / STEP
         u -= kotlin.math.floor(u / K) * K
-        val k0 = u.toInt() % K
-        val k1 = (k0 + 1) % K
+        val k1 = u.toInt() % K
+        val k0 = (k1 + K - 1) % K
+        val k2 = (k1 + 1) % K
+        val k3 = (k1 + 2) % K
         val f = u - u.toInt()
         val b = i * K
-        return m[b + k0] * (1f - f) + m[b + k1] * f
+        // gładko (Catmull-Rom) między sprężynami – liniowo obrys i ikona miały „kanty” co 18°
+        val p0 = m[b + k0]; val p1 = m[b + k1]; val p2 = m[b + k2]; val p3 = m[b + k3]
+        val f2 = f * f; val f3 = f2 * f
+        return 0.5f * (2f * p1 + (p2 - p0) * f + (2f * p0 - 5f * p1 + 4f * p2 - p3) * f2 + (3f * p1 - p0 - 3f * p2 + p3) * f3)
     }
 
     /** podparcie (najdalszy punkt obrysu w kierunku n) jako mnożnik r – do ścian */
@@ -518,9 +526,9 @@ class Slime(private val world: PhysicsWorld, private val density: Float) {
     }
 
     companion object {
-        private const val GRID_F = 14
+        private const val GRID_F = 26
         const val K = 20
-        private const val GRID = 8
+        private const val GRID = 12
         private val STEP = (2 * PI / K).toFloat()
         private val ANG = FloatArray(K) { it * STEP }
         private val COS = FloatArray(K) { cos(it * STEP) }

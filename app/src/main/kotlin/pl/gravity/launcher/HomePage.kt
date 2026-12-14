@@ -165,8 +165,12 @@ class HomePage(ctx: Context, private val host: Host) : ViewGroup(ctx), Simulatio
             canvas.drawText(context.tr("to add apps or widgets", "aby dodać aplikacje lub widżety"), width / 2f, cy + 20f * density, hintPaint)
             canvas.drawText(context.tr("Swipe up – all apps", "Przesuń w górę – wszystkie aplikacje"), width / 2f, cy + 48f * density, hintPaint)
         }
+        // twarde pionowe granice strony: krople (i drgające ikony) nie prześwitują na sąsiedni pulpit
+        val sc = canvas.save()
+        canvas.clipRect(0, 0, width, height)
         drawGoo(canvas)
         super.dispatchDraw(canvas)
+        canvas.restoreToCount(sc)
     }
 
     private fun indexAt(lx: Float, ly: Float): Int {
