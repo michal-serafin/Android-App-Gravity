@@ -55,6 +55,8 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
     /** środki kropli z bieżącej iteracji (strona wypychania z przeszkód) */
     private var ccx = FloatArray(0); private var ccy = FloatArray(0)
     private var touch = BooleanArray(0)
+    /** punkt dociśnięty w ostatnim przejściu zderzeń (sąsiad, widżet, ściana) – pole odzyskują pozostałe */
+    private var pressed = BooleanArray(0)
 
     private fun soft(i: Int) = !w.isBox(i)
 
@@ -76,6 +78,7 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
         vx = FloatArray(c * K); vy = FloatArray(c * K)
         cnx = FloatArray(c * K); cny = FloatArray(c * K)
         touch = BooleanArray(c * K)
+        pressed = BooleanArray(c * K)
         area0 = FloatArray(c)
         lastX = FloatArray(c); lastY = FloatArray(c)
         lastVx = FloatArray(c); lastVy = FloatArray(c)
@@ -282,9 +285,12 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
                 for (i in 0 until n) if (soft(i)) { keepArea(i); spacing(i); reach(i) }
                 collide(h)
             }
-            // ostatnie słowo mają zderzenia (inaczej pole „dopompowywało” kroplę z powrotem w sąsiada)
+            // na koniec: zderzenia, potem dopełnienie pola tylko wolnymi punktami (kropla przelewa się w wolne
+            // miejsce – nie wchodzi w sąsiada i nie maleje w ścisku), i jeszcze raz zderzenia ze ścianami
             for (i in 0 until n) if (soft(i)) reach(i)
             collide(h)
+            for (i in 0 until n) if (soft(i)) keepArea(i)
+            for (i in 0 until n) if (soft(i)) walls(i)
             // --- prędkości z przesunięć, tarcie przy styku
             for (i in 0 until n) {
                 if (!soft(i)) continue
@@ -318,6 +324,7 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
     }
 
     private fun collide(h: Float) {
+        java.util.Arrays.fill(pressed, false)
         bounds()
         dropsPairs()
         bounds()
@@ -332,23 +339,22 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
         if (a <= 0f) return          // odwrócona – nie pompować (zdrowie kropli ją odbuduje)
         val c = a - area0[i]
         if (abs(c) < 1e-3f) return
+        // gradient pola; dociśnięte punkty nie ruszają się (pole odzyskują wolne – kropla przelewa się w wolne
+        // miejsce zamiast wpychać się w sąsiada, który zaraz ją odepchnie, przez co w ścisku malała)
+        var free = 0
+        for (k in 0 until K) if (!pressed[b + k]) free++
+        val useAll = free < 3
         var g2 = 0f
         for (k in 0 until K) {
             val kp = if (k == 0) K - 1 else k - 1
             val kn = if (k == K - 1) 0 else k + 1
-            val gx = 0.5f * (py[b + kn] - py[b + kp])
-            val gy = 0.5f * (px[b + kp] - px[b + kn])
-            g2 += gx * gx + gy * gy
+            if (!useAll && pressed[b + k]) { gxs[k] = 0f; gys[k] = 0f; continue }
+            gxs[k] = 0.5f * (py[b + kn] - py[b + kp])
+            gys[k] = 0.5f * (px[b + kp] - px[b + kn])
+            g2 += gxs[k] * gxs[k] + gys[k] * gys[k]
         }
         if (g2 < 1e-6f) return
         val l = -c / g2
-        // gradient liczony na bieżąco (Gauss-Seidel byłby niesymetryczny) – najpierw zbierz, potem przesuń
-        for (k in 0 until K) {
-            val kp = if (k == 0) K - 1 else k - 1
-            val kn = if (k == K - 1) 0 else k + 1
-            gxs[k] = 0.5f * (py[b + kn] - py[b + kp])
-            gys[k] = 0.5f * (px[b + kp] - px[b + kn])
-        }
         // jedna poprawka przesuwa punkt najwyżej o ~1/4 promienia (bez gwałtownych skoków)
         var mg = 0f
         for (k in 0 until K) mg = max(mg, abs(l) * sqrt(gxs[k] * gxs[k] + gys[k] * gys[k]))
@@ -431,6 +437,7 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
 
     private fun contact(j: Int, nx: Float, ny: Float, vIn: Float) {
         touch[j] = true; cnx[j] = nx; cny[j] = ny
+        pressed[j] = true
         if (vIn > w.impactMin && vIn > w.impactMax) w.impactMax = vIn
     }
 
@@ -585,6 +592,7 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
             px[j] += dx * wa * s; py[j] += dy * wa * s
             px[bo + be] -= dx * wo * u0 * s; py[bo + be] -= dy * wo * u0 * s
             px[bo + e1] -= dx * wo * u1 * s; py[bo + e1] -= dy * wo * u1 * s
+            pressed[j] = true; pressed[bo + be] = true; pressed[bo + e1] = true
         }
     }
 
