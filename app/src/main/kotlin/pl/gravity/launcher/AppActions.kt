@@ -48,7 +48,7 @@ object AppActions {
             Prefs(activity).recordLaunch(app.key)
         } catch (t: Throwable) {
             Log.w(TAG, "nie można uruchomić ${app.component}", t)
-            Toast.makeText(activity, activity.tr("Can't open: ${app.label}", activity.tr("Can't open: ${app.label}", "Nie można uruchomić: ${app.label}")), Toast.LENGTH_SHORT).show()
+            Toast.makeText(activity, activity.tr("Can't open: ${app.label}", "Nie można uruchomić: ${app.label}"), Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -68,7 +68,7 @@ object AppActions {
             activity.startActivity(i)
         } catch (t: Throwable) {
             Log.w(TAG, "uninstall", t)
-            Toast.makeText(activity, activity.tr("Can't uninstall", activity.tr("Can't uninstall", "Nie można odinstalować")), Toast.LENGTH_SHORT).show()
+            Toast.makeText(activity, activity.tr("Can't uninstall", "Nie można odinstalować"), Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -99,7 +99,7 @@ object AppActions {
         try {
             activity.startActivity(Intent.createChooser(Intent(Intent.ACTION_SET_WALLPAPER), activity.tr("Wallpaper", "Tapeta")))
         } catch (t: Throwable) {
-            Toast.makeText(activity, activity.tr("No app to change the wallpaper", activity.tr("No app to change the wallpaper", "Brak aplikacji do zmiany tapety")), Toast.LENGTH_SHORT).show()
+            Toast.makeText(activity, activity.tr("No app to change the wallpaper", "Brak aplikacji do zmiany tapety"), Toast.LENGTH_SHORT).show()
         }
     }
 }

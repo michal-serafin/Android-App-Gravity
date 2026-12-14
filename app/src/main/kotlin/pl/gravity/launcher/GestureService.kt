@@ -38,7 +38,7 @@ import kotlin.math.min
  * HyperOS przy obcym launcherze wymusza 3 przyciski, a jego gesty działają tylko z launcherem Xiaomi.
  * Ta usługa ułatwień dostępu:
  *  - NIE czyta zawartości ekranu (canRetrieveWindowContent=false); dostaje tylko nazwę pakietu
- *    aplikacji na pierwszym planie (trzymaną w pamięci, nigdzie nie zapisywaną), żeby „wstecz”
+ *    aplikacji na pierwszym planie (lista ostatnio używanych jest tylko w pamięci, nigdzie nie zapisywana), żeby „wstecz”
  *    z ostatnich aplikacji wróciło do niej – POCO-we ostatnie zawsze idą na ekran główny,
  *  - kładzie paski przy krawędziach: z boku = „wstecz”, z dołu w górę = „home”,
  *    w górę i przytrzymaj = ostatnie aplikacje (otwierają się od razu, jeszcze z palcem na ekranie),
@@ -61,7 +61,7 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
     private var clearGuard: View? = null
     private var imePkgs: Set<String> = emptySet()
     private val d get() = resources.displayMetrics.density
-    private var weChangedFsg = false
+    private val weChangedFsg get() = Prefs(this).fsgOwned
 
     // ---- własny ekran ostatnich
     private val recents by lazy { RecentsOverlay(this) }
@@ -252,7 +252,8 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
     fun refresh() {
         if (gravityIsHome() && Prefs(this).gestureNav) {
             if (strips.isEmpty()) addStrips()
-            setFsg(true)
+            // przyciski chowamy tylko wtedy, gdy paski gestów naprawdę są na ekranie
+            if (strips.isNotEmpty()) setFsg(true)
         } else {
             removeStrips()
             if (weChangedFsg) setFsg(false)
@@ -263,11 +264,12 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
         try {
             val cur = Settings.Global.getInt(contentResolver, FSG, 0) == 1
             if (cur == on) {
-                if (on) weChangedFsg = true
+                // Gravity jest ekranem głównym (refresh), więc przy obcym launcherze 1 to wymóg naszych gestów
+                if (on) Prefs(this).fsgOwned = true
                 return
             }
             Settings.Global.putInt(contentResolver, FSG, if (on) 1 else 0)
-            weChangedFsg = on
+            Prefs(this).fsgOwned = on
             Log.i(TAG, "force_fsg_nav_bar=${if (on) 1 else 0}")
         } catch (t: SecurityException) {
             Log.w(TAG, "brak WRITE_SECURE_SETTINGS – nie mogę schować przycisków")
@@ -298,10 +300,14 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
         val left = EdgeStrip(this, fromLeft = true)
         val right = EdgeStrip(this, fromLeft = false)
         val bottom = BottomStrip(this)
+        val added = ArrayList<View>()
         runCatching {
             wm.addView(left, overlayLp(edgeW, edgeH, Gravity.START or Gravity.CENTER_VERTICAL, true).apply { y = (sh * 0.04f).toInt() })
+            added += left
             wm.addView(right, overlayLp(edgeW, edgeH, Gravity.END or Gravity.CENTER_VERTICAL, true).apply { y = (sh * 0.04f).toInt() })
+            added += right
             wm.addView(bottom, overlayLp(WindowManager.LayoutParams.MATCH_PARENT, bottomH, Gravity.BOTTOM, true))
+            added += bottom
             strips += left; strips += right; strips += bottom
             val a = BackArrowView(this)
             val lp = overlayLp((72 * d).toInt(), (240 * d).toInt(), Gravity.TOP or Gravity.START, false)
@@ -310,7 +316,12 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
             arrow = a
             arrowLp = lp
             Log.i(TAG, "paski gestów dodane (krawędź ${edgeW}px, dół ${bottomH}px)")
-        }.onFailure { Log.w(TAG, "nie można dodać pasków", it) }
+        }.onFailure {
+            Log.w(TAG, "nie można dodać pasków", it)
+            // nie zostawiaj połowy pasków: usuń dodane, przyciski zostają widoczne
+            for (v in added) runCatching { wm.removeView(v) }
+            strips.clear()
+        }
     }
 
     private fun removeStrips() {
@@ -651,14 +662,13 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
         mru.remove(pkg)
         mru.add(0, pkg)
         while (mru.size > 30) mru.removeAt(mru.size - 1)
-        Prefs(this).recentsMru = mru.joinToString(",")
     }
 
-    /** lista z poprzedniej sesji, a za pierwszym razem historia użycia z ostatnich 3 dni (jeśli jest zgoda) */
+    /** lista ostatnio używanych jest tylko w pamięci (jak obiecuje opis usługi); po restarcie – ze statystyk użycia */
     private fun loadMru() {
         mru.clear()
-        Prefs(this).recentsMru.split(',').filter { it.isNotBlank() }.forEach { if (it !in mru) mru += it }
-        if (mru.isNotEmpty()) return
+        // starsze wersje zapisywały listę na stałe – usuń ją
+        if (Prefs(this).recentsMru.isNotEmpty()) Prefs(this).recentsMru = ""
         bg.execute {
             val found = runCatching {
                 val usm = getSystemService(android.app.usage.UsageStatsManager::class.java)
@@ -675,7 +685,6 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
             handler.post {
                 for (pkg in found) if (pkg !in mru && validRecent(pkg)) mru += pkg
                 while (mru.size > 30) mru.removeAt(mru.size - 1)
-                Prefs(this).recentsMru = mru.joinToString(",")
             }
         }
     }
@@ -699,6 +708,8 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
             takeScreenshot(android.view.Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
                 override fun onSuccess(result: ScreenshotResult) {
                     val hw = Bitmap.wrapHardwareBuffer(result.hardwareBuffer, result.colorSpace)
+                    // bitmapa trzyma własne odwołanie do bufora – nasz uchwyt zamykamy od razu (inaczej wyciek ~10 MB na gest)
+                    runCatching { result.hardwareBuffer.close() }
                     finish(hw)
                     if (hw != null) bg.execute {
                         runCatching {
@@ -852,7 +863,6 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
         recents.forget(pkg)
         mru.remove(pkg)
         snapshots.remove(pkg)
-        Prefs(this).recentsMru = mru.joinToString(",")
         // zamknij aplikację w tle (działa tylko, gdy nie jest na pierwszym planie)
         if (pkg != lastApp) killLater(listOf(pkg), 0)
     }
@@ -860,7 +870,6 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
     override fun onClearAll(pkgs: List<String>) {
         mru.removeAll(pkgs.toSet())
         for (p in pkgs) snapshots.remove(p)
-        Prefs(this).recentsMru = mru.joinToString(",")
         killLater(pkgs, 600)
     }
 
@@ -916,19 +925,35 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
          */
         private val safetyHandler = Handler(Looper.getMainLooper())
 
-        fun safetyCheck(ctx: Context) {
-            if (instance != null) return
+        /**
+         * Czy force_fsg_nav_bar=1 jest „nasze”: flaga zapisana przy chowaniu albo Gravity jest ekranem
+         * głównym z włączonymi gestami (wtedy MIUI i tak nie daje własnych gestów, więc 1 ustawiła Gravity).
+         */
+        fun ownsFsg(ctx: Context): Boolean {
+            if (Prefs(ctx).fsgOwned) return true
+            if (!Prefs(ctx).gestureNav) return false
+            val r = ctx.packageManager.resolveActivity(
+                Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), PackageManager.MATCH_DEFAULT_ONLY,
+            )
+            return r?.activityInfo?.packageName == ctx.packageName
+        }
+
+        fun safetyCheck(ctx: Context, done: (() -> Unit)? = null) {
+            if (instance != null) { done?.invoke(); return }
             val app = ctx.applicationContext
             // przyciski przywracamy dopiero, gdy usługa nie podpięła się w ciągu 2,5 s – inaczej przy zwykłym
             // restarcie procesu (np. aktualizacja) bezpiecznik nadpisywał świeże ustawienie usługi
             safetyHandler.removeCallbacksAndMessages(null)
             safetyHandler.postDelayed({
+                // cofamy tylko ustawienie, które zrobiła Gravity – własnych gestów MIUI użytkownika nie ruszamy
                 if (instance == null) runCatching {
-                    if (Settings.Global.getInt(app.contentResolver, FSG, 0) == 1) {
+                    if (ownsFsg(app) && Settings.Global.getInt(app.contentResolver, FSG, 0) == 1) {
                         Settings.Global.putInt(app.contentResolver, FSG, 0)
+                        Prefs(app).fsgOwned = false
                         Log.w(TAG, "bezpiecznik: usługa gestów nie działa – przywracam przyciski")
                     }
                 }
+                done?.invoke()
             }, 2500)
             val cr = ctx.contentResolver
             try {
@@ -937,9 +962,8 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
                 if (saved >= 0f) {
                     Settings.Global.putFloat(cr, Settings.Global.TRANSITION_ANIMATION_SCALE, saved)
                     p.savedTransitionScale = -1f
-                } else if (Settings.Global.getFloat(cr, Settings.Global.TRANSITION_ANIMATION_SCALE, 1f) == 0f) {
-                    Settings.Global.putFloat(cr, Settings.Global.TRANSITION_ANIMATION_SCALE, 1f)
                 }
+                // wartości, której Gravity nie zapisała (np. animacje wyłączone przez użytkownika), nie ruszamy
             } catch (_: SecurityException) {
             }
         }
@@ -957,15 +981,18 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
             if (now - lastRebind < 10_000) return
             lastRebind = now
             val cr = ctx.contentResolver
-            val me = ComponentName(ctx, GestureService::class.java).flattenToString()
+            val meCn = ComponentName(ctx, GestureService::class.java)
+            val me = meCn.flattenToString()
             val list = Settings.Secure.getString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
             val items = list.split(':').filter { it.isNotBlank() }
+            // system zapisuje też krótką formę (pakiet/.Klasa) – porównujemy komponenty, nie napisy
+            fun isMe(s: String) = ComponentName.unflattenFromString(s) == meCn
             // brak na liście (np. po wymuszonym zatrzymaniu) – włączamy tylko na wyraźne żądanie (kafelek)
-            if (items.none { it == me } && !enableIfMissing) return
+            if (items.none { isMe(it) } && !enableIfMissing) return
             try {
-                val others = items.filter { it != me }.joinToString(":")
-                Settings.Secure.putString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, others)
-                Settings.Secure.putString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, (items.filter { it != me } + me).joinToString(":"))
+                val others = items.filterNot { isMe(it) }
+                Settings.Secure.putString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, others.joinToString(":"))
+                Settings.Secure.putString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, (others + me).joinToString(":"))
                 Settings.Secure.putInt(cr, Settings.Secure.ACCESSIBILITY_ENABLED, 1)
                 Log.w(TAG, "usługa gestów była martwa – podpinam ponownie")
             } catch (_: SecurityException) {

@@ -19,7 +19,11 @@ class LauncherApp : Application() {
         Thread.setDefaultUncaughtExceptionHandler { th, e ->
             // awaria w Gravity: zanim proces padnie, przywróć przyciski i animacje
             runCatching {
-                android.provider.Settings.Global.putInt(contentResolver, "force_fsg_nav_bar", 0)
+                // przyciski przywracamy tylko, jeśli to Gravity je schowała
+                if (GestureService.ownsFsg(this)) {
+                    android.provider.Settings.Global.putInt(contentResolver, "force_fsg_nav_bar", 0)
+                    Prefs(this).fsgOwned = false
+                }
                 val saved = Prefs(this).savedTransitionScale
                 if (saved >= 0f) android.provider.Settings.Global.putFloat(contentResolver, android.provider.Settings.Global.TRANSITION_ANIMATION_SCALE, saved)
             }

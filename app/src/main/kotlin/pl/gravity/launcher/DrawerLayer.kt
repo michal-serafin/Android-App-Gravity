@@ -401,6 +401,6 @@ class DrawerLayer(ctx: Context, sim: Simulation, private val host: Host) : Frame
 
     companion object {
         val GROUP_NAMES_EN = arrayOf("All", "Red", "Yellow", "Green", "Blue", "Purple", "Gray")
-        val GROUP_NAMES_EN = arrayOf("All", "Red", "Yellow", "Green", "Blue", "Purple", "Gray")"Wszystkie", "Czerwone", "Żółte", "Zielone", "Niebieskie", "Fioletowe", "Szare")
+        val GROUP_NAMES = arrayOf("Wszystkie", "Czerwone", "Żółte", "Zielone", "Niebieskie", "Fioletowe", "Szare")
     }
 }

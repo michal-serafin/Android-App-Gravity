@@ -104,6 +104,11 @@ class Prefs(ctx: Context) {
         get() = sp.getBoolean("own_recents", true); set(v) = sp.edit().putBoolean("own_recents", v).apply()
 
     /** kolejność ostatnich aplikacji (pakiety po przecinku) */
+    /** Gravity sama ustawiła force_fsg_nav_bar=1 – tylko wtedy wolno jej to cofnąć */
+    var fsgOwned: Boolean
+        get() = sp.getBoolean("fsg_owned", false)
+        set(v) = sp.edit().putBoolean("fsg_owned", v).apply()
+
     var recentsMru: String
         get() = sp.getString("recents_mru", "") ?: ""
         set(v) = sp.edit().putString("recents_mru", v).apply()

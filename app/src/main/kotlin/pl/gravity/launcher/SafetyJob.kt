@@ -14,9 +14,11 @@ import android.content.Context
  */
 class SafetyJob : JobService() {
     override fun onStartJob(params: JobParameters?): Boolean {
-        GestureService.safetyCheck(this)
         GestureService.rebindIfDead(this)
-        return false
+        // zadanie trwa, aż bezpiecznik naprawdę sprawdzi ustawienie (2,5 s) – inaczej system mógłby
+        // zamrozić/ubić proces wcześniej i przyciski nie wróciłyby
+        GestureService.safetyCheck(this) { jobFinished(params, false) }
+        return true
     }
 
     override fun onStopJob(params: JobParameters?) = false

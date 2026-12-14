@@ -377,10 +377,27 @@ class MainActivity : Activity(), HomePage.Host, DockView.Host, Workspace.Listene
         if (model.isNew) setupDefaults(apps)
         handleNewApps(apps)
         // usuń z pulpitu aplikacje odinstalowane (tylko z profilu głównego – profil pracy może być wstrzymany)
-        val mySerial = getSystemService(UserManager::class.java).getSerialNumberForUser(Process.myUserHandle())
-        fun gone(key: String) = key !in apps && key.endsWith("#$mySerial")
+        // „zniknęło” = pakiet naprawdę odinstalowany (albo aplikacja zmieniła aktywność startową), a nie chwilowa
+        // luka w liście (karta SD odmontowana, błąd LauncherApps) – inaczej taka luka kasowała układ na zawsze
+        val um = getSystemService(UserManager::class.java)
+        val mySerial = um.getSerialNumberForUser(Process.myUserHandle())
+        val mainLoaded = apps.keys.any { it.endsWith("#$mySerial") }
+        fun pkgOf(key: String) = key.substringBefore('/')
+        fun serialOf(key: String) = key.substringAfterLast('#', "").toLongOrNull()
+        fun installed(pkg: String) = runCatching { packageManager.getPackageInfo(pkg, 0); true }.getOrDefault(false)
+        fun gone(key: String): Boolean {
+            if (key in apps) return false
+            val serial = serialOf(key) ?: return false
+            // profil (np. pracy) usunięty na stałe
+            if (serial != mySerial) return um.getUserForSerialNumber(serial) == null
+            if (!mainLoaded) return false
+            val pkg = pkgOf(key)
+            return !installed(pkg) || apps.keys.any { pkgOf(it) == pkg && it.endsWith("#$serial") }
+        }
+        // widżet, którego dostawca zniknął (system skasował jego id) – inaczej zajmował niewidzialne pola na zawsze
+        fun widgetGone(item: HomeItem) = item.type == HomeItem.WIDGET && awm.getAppWidgetInfo(item.widgetId) == null
         var changed = false
-        for (p in model.pages) if (p.removeAll { !it.isWidget && gone(it.appKey) }) changed = true
+        for (p in model.pages) if (p.removeAll { (!it.isWidget && gone(it.appKey)) || widgetGone(it) }) changed = true
         if (model.dock.removeAll { gone(it) }) changed = true
         if (changed) model.save()
         bindHome(if (imported) 0 else workspace.currentPage)
@@ -589,7 +606,10 @@ class MainActivity : Activity(), HomePage.Host, DockView.Host, Workspace.Listene
         }
         workspace.setPages(pages, current)
         workspace.pagingEnabled = true   // także w trybie grawitacji (przesunięcie po pustym miejscu)
-        dock.bind(model.dock.mapNotNull { apps[it] }, px)
+        // dok pokazuje tylko rozwiązane wpisy (np. bez wstrzymanego profilu pracy) – indeksy widoku
+        // tłumaczymy na indeksy modelu przez boundDock, żeby menu/przeciąganie trafiało we właściwą ikonę
+        boundDock = model.dock.filter { it in apps }
+        dock.bind(boundDock.mapNotNull { apps[it] }, px)
         indicator.set(pages.size, workspace.currentPage.toFloat())
         applyOffsets()
         if (prefs.gravityMode) root.post { reenterGravity() }
@@ -882,7 +902,7 @@ class MainActivity : Activity(), HomePage.Host, DockView.Host, Workspace.Listene
         for (p in model.pages) for (it in p) if (!it.isWidget) onHome += it.appKey
         val candidates = repo.apps.filter { it.key !in onHome }
         if (candidates.isEmpty()) {
-            Toast.makeText(this, tr("All apps are already on the home screen", tr("All apps are already on the home screen", "Wszystkie aplikacje już są na pulpicie")), Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, tr("All apps are already on the home screen", "Wszystkie aplikacje już są na pulpicie"), Toast.LENGTH_SHORT).show()
             return
         }
         // katalog: siatka ikon z wyszukiwarką, zaznaczanie kilku naraz
@@ -961,8 +981,19 @@ class MainActivity : Activity(), HomePage.Host, DockView.Host, Workspace.Listene
     }
 
     override fun onDockLongPress(index: Int, view: IconView, rawX: Float, rawY: Float) {
-        startDrag(null, index, -1, view, rawX, rawY)
+        val mi = dockModelIndex(index)
+        if (mi < 0) return
+        startDrag(null, mi, -1, view, rawX, rawY)
     }
+
+    private var boundDock: List<String> = emptyList()
+
+    /** pozycja ikony w widoku doku -> indeks w model.dock (-1 gdy brak) */
+    private fun dockModelIndex(viewIndex: Int) = boundDock.getOrNull(viewIndex)?.let { model.dock.indexOf(it) } ?: -1
+
+    /** miejsce wstawienia w widoku doku -> miejsce wstawienia w model.dock */
+    private fun dockModelSlot(viewSlot: Int): Int =
+        if (viewSlot < boundDock.size) model.dock.indexOf(boundDock[viewSlot.coerceAtLeast(0)]).coerceAtLeast(0) else model.dock.size
 
     private fun startDrag(item: HomeItem?, dockIndex: Int, fromPage: Int, view: View, rawX: Float, rawY: Float) {
         if (drag != null || view.width == 0) return
@@ -1018,7 +1049,7 @@ class MainActivity : Activity(), HomePage.Host, DockView.Host, Workspace.Listene
         dock.getLocationOnScreen(dockLoc)
         val isWidget = d.item?.isWidget == true
         if (!isWidget && rawY >= dockLoc[1]) {
-            return DropTarget(DROP_DOCK, index = dock.dropIndex(rawX - dockLoc[0]), valid = true)
+            return DropTarget(DROP_DOCK, index = dockModelSlot(dock.dropIndex(rawX - dockLoc[0])), valid = true)
         }
         val page = currentPage() ?: return DropTarget(DROP_NONE)
         val pl = IntArray(2)
@@ -1146,7 +1177,7 @@ class MainActivity : Activity(), HomePage.Host, DockView.Host, Workspace.Listene
         val um = getSystemService(UserManager::class.java)
         val providers = um.userProfiles.flatMap { runCatching { awm.getInstalledProvidersForProfile(it) }.getOrDefault(emptyList()) }
         if (providers.isEmpty()) {
-            Toast.makeText(this, tr("No widgets available", tr("No widgets available", "Brak dostępnych widżetów")), Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, tr("No widgets available", "Brak dostępnych widżetów"), Toast.LENGTH_SHORT).show()
             return
         }
         val pm = packageManager
@@ -1217,7 +1248,7 @@ class MainActivity : Activity(), HomePage.Host, DockView.Host, Workspace.Listene
             } catch (t: Throwable) {
                 Log.w(TAG, "bind", t)
                 widgetHost.deleteAppWidgetId(id)
-                Toast.makeText(this, tr("The system didn't allow adding the widget", tr("The system didn't allow adding the widget", "System nie pozwolił dodać widżetu")), Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, tr("The system didn't allow adding the widget", "System nie pozwolił dodać widżetu"), Toast.LENGTH_SHORT).show()
                 widgetFlowDone()
             }
         }
@@ -1311,7 +1342,7 @@ class MainActivity : Activity(), HomePage.Host, DockView.Host, Workspace.Listene
             options += Triple(w, h, spot)
         }
         if (options.isEmpty()) {
-            Toast.makeText(this, tr("No room for another size", tr("No room for another size", "Brak miejsca na inny rozmiar")), Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, tr("No room for another size", "Brak miejsca na inny rozmiar"), Toast.LENGTH_SHORT).show()
             return
         }
         val (defX, defY) = spanFor(info)
