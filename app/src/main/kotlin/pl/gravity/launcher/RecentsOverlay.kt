@@ -110,7 +110,8 @@ class RecentsOverlay(private val svc: GestureService) {
         colGap = 27f * d
         single = count == 1
         val big = single || style == Prefs.RECENTS_SPIRAL
-        cardW = if (big) sw * 0.6f else (sw - 2 * side - colGap) / 2f
+        // spirala trochę mniejsza niż pojedyncza karta – boczne stopnie nie zasłaniają przedniej
+        cardW = if (single) sw * 0.6f else if (big) sw * 0.52f else (sw - 2 * side - colGap) / 2f
         cardH = cardW * sh / sw
         headerH = 44f * d
         rowPitch = headerH + cardH + 30f * d
@@ -122,7 +123,7 @@ class RecentsOverlay(private val svc: GestureService) {
     private fun yOf(i: Int) = when {
         single -> (sh - headerH - cardH) / 2f - 24f * d
         // spirala: przednia karta niżej, schody wznoszą się za nią
-        spiral -> (sh - headerH - cardH) / 2f + cardH * 0.28f
+        spiral -> (sh - headerH - cardH) / 2f + cardH * 0.3f
         else -> top0 + (i / 2) * rowPitch
     }
 
@@ -744,7 +745,7 @@ class RecentsOverlay(private val svc: GestureService) {
         val t = it.slot - spiralPos
         val th = t * SPIRAL_STEP_RAD
         val depth = cos(th)                       // 1 = przód, -1 = tył
-        val radius = sw * 0.32f
+        val radius = sw * 0.36f
         val v = it.view
         v.cameraDistance = 9000f * d
         v.pivotX = cardW / 2f
@@ -756,13 +757,14 @@ class RecentsOverlay(private val svc: GestureService) {
         // pełny obrót wokół osi: przód → prawo → tył → lewo → przód (o stopień wyżej)
         v.translationX = radius * sin(th) + it.dragDx
         // starsze karty wyżej – każdy obrót o jedno piętro schodów
-        v.translationY = -t * cardH * 0.17f
-        // karta zwrócona na zewnątrz spirali, bez obracania się „plecami”
-        v.rotationY = -sin(th) * 55f
+        v.translationY = -t * cardH * 0.22f
+        // jak na walcu: wewnętrzna krawędź (od strony przedniej karty) chowa się w głąb, zewnętrzna wychodzi –
+        // róg bocznej karty nie nachodzi na przednią; bez obracania się „plecami”
+        v.rotationY = sin(th) * 30f
         v.rotation = if (it.dragDx != 0f) it.dragDx / sw * 12f else 0f
         v.translationZ = depth * 40f * d
         // widać jeden pełny obrót w górę; karty już przewinięte (t < 0) szybko znikają w dół
-        val far = if (t < 0f) (-t / 0.8f) else ((t - 5f) / 1.2f).coerceAtLeast(0f)
+        val far = if (t < 0f) (-t / 0.8f) else ((t - 4f) / 1f).coerceAtLeast(0f)
         val back = 0.35f + 0.65f * front
         val swipe = 1f - min(0.85f, abs(it.dragDx) / (cardW * 1.3f))
         v.alpha = (1f - far).coerceIn(0f, 1f) * back * swipe * it.fade
