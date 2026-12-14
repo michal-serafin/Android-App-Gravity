@@ -282,14 +282,16 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
             }
             // --- więzy
             repeat(ITERS) {
-                for (i in 0 until n) if (soft(i)) { keepArea(i); spacing(i); reach(i) }
+                // w trakcie: rozpychają się wszystkie punkty (dociśnięte słabiej) – ciśnienie przechodzi przez stos
+                // na sąsiadów i podpiera widżet; inaczej dolne krople dźwigały cały ciężar i były miażdżone
+                for (i in 0 until n) if (soft(i)) { keepArea(i, false); spacing(i); reach(i) }
                 collide(h)
             }
             // na koniec: zderzenia, potem dopełnienie pola tylko wolnymi punktami (kropla przelewa się w wolne
             // miejsce – nie wchodzi w sąsiada i nie maleje w ścisku), i jeszcze raz zderzenia ze ścianami
             for (i in 0 until n) if (soft(i)) reach(i)
             collide(h)
-            for (i in 0 until n) if (soft(i)) keepArea(i)
+            for (i in 0 until n) if (soft(i)) keepArea(i, true)
             for (i in 0 until n) if (soft(i)) walls(i)
             // --- prędkości z przesunięć, tarcie przy styku
             for (i in 0 until n) {
@@ -333,7 +335,7 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
     }
 
     /** pole stałe (twardo): przesunięcie punktów wzdłuż gradientu pola */
-    private fun keepArea(i: Int) {
+    private fun keepArea(i: Int, onlyFree: Boolean) {
         val b = i * K
         val a = area(b)
         if (a <= 0f) return          // odwrócona – nie pompować (zdrowie kropli ją odbuduje)
@@ -343,14 +345,15 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
         // miejsce zamiast wpychać się w sąsiada, który zaraz ją odepchnie, przez co w ścisku malała)
         var free = 0
         for (k in 0 until K) if (!pressed[b + k]) free++
-        val useAll = free < 3
+        // tylko wolne (dopełnienie na koniec kroku) albo wszystkie, dociśnięte z mniejszą wagą
+        val pw = if (onlyFree && free >= 3) 0f else PRESSED_W
         var g2 = 0f
         for (k in 0 until K) {
             val kp = if (k == 0) K - 1 else k - 1
             val kn = if (k == K - 1) 0 else k + 1
-            if (!useAll && pressed[b + k]) { gxs[k] = 0f; gys[k] = 0f; continue }
-            gxs[k] = 0.5f * (py[b + kn] - py[b + kp])
-            gys[k] = 0.5f * (px[b + kp] - px[b + kn])
+            val wk = if (pressed[b + k]) pw else 1f
+            gxs[k] = 0.5f * (py[b + kn] - py[b + kp]) * wk
+            gys[k] = 0.5f * (px[b + kp] - px[b + kn]) * wk
             g2 += gxs[k] * gxs[k] + gys[k] * gys[k]
         }
         if (g2 < 1e-6f) return
@@ -460,7 +463,8 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
     private fun boxes(i: Int, h: Float) {
         lastH = h
         val b = i * K
-        val wp = w.invM[i] * K
+        // widżet czuje opór całej kropli (ciśnienie), nie pojedynczego punktu – woda go podpiera
+        val wp = w.invM[i] * BOX_PUSH
         for (o in 0 until w.n) {
             if (!w.isBox(o) || w.ghost[o]) continue
             val ox = w.x[o]; val oy = w.y[o]
@@ -632,6 +636,10 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
         const val K = Slime.K
         private const val SUB = 3
         private const val ITERS = 5
+        /** waga dociśniętych punktów przy odzyskiwaniu pola w trakcie kroku */
+        private const val PRESSED_W = 0.6f
+        /** odwrotność masy punktu kropli wobec widżetu (× invM kropli); mniej = woda mocniej pcha widżet */
+        private const val BOX_PUSH = 3f
         private const val SPACING = 0.3f
         /** najdalej od środka, dokąd sięga kropla (promienie ikony) */
         private const val MAX_REACH = 2.8f
