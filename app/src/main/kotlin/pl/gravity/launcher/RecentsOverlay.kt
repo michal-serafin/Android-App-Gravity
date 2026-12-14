@@ -385,6 +385,11 @@ class RecentsOverlay(private val svc: GestureService) {
         infoCache.remove(pkg)
     }
 
+    /** lista aplikacji się zmieniła (aktualizacja, nowa ikona) – nazwy i ikony kart od nowa */
+    fun clearInfo() {
+        infoCache.clear()
+    }
+
     private val infoCache = HashMap<String, Pair<String, Drawable?>>()
 
     private fun setDim(target: Float, dur: Long, end: (() -> Unit)? = null) {
@@ -395,8 +400,12 @@ class RecentsOverlay(private val svc: GestureService) {
             duration = dur
             interpolator = ease
             addUpdateListener { applyDim(it.animatedValue as Float) }
+            // cancel() też woła onAnimationEnd – przerwana animacja nie może wykonać swojego końca
+            // (inaczej np. removeQuiet poprzedniej zdejmował okno przed nową i onClosed nie było wołane)
             if (end != null) addListener(object : android.animation.AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: android.animation.Animator) = end()
+                private var cancelled = false
+                override fun onAnimationCancel(animation: android.animation.Animator) { cancelled = true }
+                override fun onAnimationEnd(animation: android.animation.Animator) { if (!cancelled) end() }
             })
             start()
         }

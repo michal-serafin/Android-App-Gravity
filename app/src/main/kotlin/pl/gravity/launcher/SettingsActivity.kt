@@ -30,6 +30,7 @@ class SettingsActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        OwnScreens.opened(this)
         prefs = Prefs(this)
         Glass.setupWindow(this)
 
@@ -391,5 +392,10 @@ class SettingsActivity : Activity() {
 
     companion object {
         private const val REQ_HOME = 7
+    }
+
+    override fun onDestroy() {
+        OwnScreens.closed(this)
+        super.onDestroy()
     }
 }

@@ -65,7 +65,7 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
 
     // ---- własny ekran ostatnich
     private val recents by lazy { RecentsOverlay(this) }
-    /** ostatnio używane aplikacje, najnowsza pierwsza (z naszych zdarzeń okien + historia użycia na start) */
+    /** ostatnio używane aplikacje, najnowsza pierwsza (z naszych zdarzeń okien; tylko w pamięci, po restarcie pusta) */
     private val mru = ArrayList<String>()
     /** pakiet → chwila zamknięcia w ostatnich (zamykana aplikacja potrafi jeszcze zgłosić zmianę okna) */
     private val closedAt = HashMap<String, Long>()
@@ -74,6 +74,13 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Bitmap>?) = size > 12
     }
     private val bg = java.util.concurrent.Executors.newSingleThreadExecutor()
+    /** bieżąca aplikacja zamknięta w ostatnich, ale potem otwarto inną kartę – zamknij ją, gdy zejdzie w tło */
+    private var pendingKill: String? = null
+    /** który ekran Gravity (ustawienia / instrukcja) był ostatnio na wierzchu – karta Gravity go przywraca */
+    private var lastOwnScreen = "pl.gravity.launcher.SettingsActivity"
+    private var nextOwnScreen = false
+    private var shownWantScreen = false
+    private val repoListener: () -> Unit = { recents.clearInfo() }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -84,6 +91,8 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
                 .enabledInputMethodList.map { it.packageName }.toSet()
         }.getOrDefault(emptySet())
         fastTransitions(false) // po ewentualnym zabiciu procesu przywróć animacje
+        // nazwy i ikony kart od nowa po aktualizacji aplikacji
+        runCatching { repo.addListener(repoListener) }
         loadMru()
         refresh()
     }
@@ -96,22 +105,57 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
         // okno aplikacji uruchomionej z ostatnich już jest, ale zdarzenie przychodzi zanim się narysuje
         // (zwłaszcza zimny start) – daj mu ~10 klatek, inaczej spod nakładki prześwituje poprzednia aplikacja
         // pulpit (własny pakiet) liczy się tylko jako okno MainActivity – nie nasze nakładki
-        if (shownPkg != null && pkg == shownPkg && !shownSeen && (pkg != packageName || cls.endsWith(".MainActivity"))) {
+        val ownWanted = if (shownWantScreen) OwnScreens.isOwnScreen(cls) else cls.endsWith(".MainActivity")
+        if (shownPkg != null && pkg == shownPkg && !shownSeen && (pkg != packageName || ownWanted)) {
             shownSeen = true
             handler.postDelayed({ fireShown() }, 140)
         }
         when {
             pkg == POCO -> {}
             pkg == packageName && cls.endsWith(".MainActivity") -> if (!recentsSession()) lastApp = null
+            // ustawienia i instrukcja Gravity to zwykła „aplikacja” w ostatnich (wcześniej: „brak ostatnich aplikacji”)
+            pkg == packageName && OwnScreens.isOwnScreen(cls) -> {
+                lastOwnScreen = cls
+                foreground(pkg)
+            }
             pkg == packageName || pkg == "com.android.systemui" || pkg in imePkgs -> {}
             !cls.contains('.') || cls.startsWith("android.widget") || cls.startsWith("android.view") -> {}
             else -> {
-                val justClosed = closedAt[pkg]?.let { SystemClock.uptimeMillis() - it < CLOSED_GUARD_MS } == true
-                if (!justClosed && packageManager.getLaunchIntentForPackage(pkg) != null) {
-                    lastApp = pkg
-                    touchMru(pkg)
-                    endRecents()
-                }
+                // klawiatura włączona już po starcie usługi nie może zostać „aplikacją”
+                if (pkg !in mru) refreshImes()
+                if (pkg in imePkgs) return
+                if (packageManager.getLaunchIntentForPackage(pkg) != null) foreground(pkg)
+            }
+        }
+    }
+
+    /** [pkg] jest teraz na wierzchu */
+    private fun foreground(pkg: String) {
+        // zamykana aplikacja potrafi jeszcze zgłosić zmianę okna – nie dopisuj jej z powrotem
+        if (closedAt[pkg]?.let { SystemClock.uptimeMillis() - it < CLOSED_GUARD_MS } == true) return
+        // otwarta inaczej niż z ikony (powiadomienie, link) – przy następnym starcie z ikony nie czyść jej stanu
+        AppActions.closedApps.remove(pkg)
+        // bieżąca aplikacja zamknięta w ostatnich, a potem wybrano inną kartę: teraz jest w tle, można ją zamknąć
+        pendingKill?.let { if (it != pkg) { pendingKill = null; killLater(listOf(it), 0) } }
+        lastApp = pkg
+        touchMru(pkg)
+        endRecents()
+    }
+
+    private fun refreshImes() {
+        imePkgs = runCatching {
+            getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+                .enabledInputMethodList.map { it.packageName }.toSet()
+        }.getOrDefault(imePkgs)
+    }
+
+    /** zamknij ekrany Gravity (ustawienia, instrukcja) – nigdy pulpitu i nigdy procesu (to też pulpit i gesty) */
+    private fun closeOwnScreens() {
+        OwnScreens.finishAll()
+        runCatching {
+            for (task in getSystemService(android.app.ActivityManager::class.java).appTasks) {
+                val base = runCatching { task.taskInfo?.baseActivity?.className }.getOrNull().orEmpty()
+                if (OwnScreens.isOwnScreen(base)) task.finishAndRemoveTask()
             }
         }
     }
@@ -239,6 +283,7 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
 
     private fun teardown() {
         if (instance === this) instance = null
+        runCatching { repo.removeListener(repoListener) }
         fastTransitions(false)
         removeStrips()
         if (weChangedFsg) setFsg(false)
@@ -331,6 +376,8 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
     private fun removeStrips() {
         for (v in strips) runCatching { wm.removeView(v) }
         strips.clear()
+        // pole nad X ostatnich POCO też było w strips – bez tego addClearGuard myślał, że jeszcze jest
+        clearGuard = null
         arrow?.let { runCatching { wm.removeView(it) } }
         arrow = null
     }
@@ -658,7 +705,7 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
     // ------------------------------------------------------------------ własne ostatnie aplikacje
 
     private fun validRecent(pkg: String) =
-        pkg != packageName && pkg != POCO && pkg != "com.android.systemui" && pkg !in imePkgs &&
+        pkg != POCO && pkg != "com.android.systemui" && pkg !in imePkgs &&
             packageManager.getLaunchIntentForPackage(pkg) != null
 
     private fun touchMru(pkg: String) {
@@ -693,6 +740,7 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
         if (pkg == null || Build.VERSION.SDK_INT < 30) { done(null); return }
         var called = false
         val finish = { b: Bitmap? -> if (!called) { called = true; done(b) } }
+        val t0 = SystemClock.uptimeMillis()
         handler.postDelayed({ finish(null) }, timeoutMs)
         try {
             takeScreenshot(android.view.Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
@@ -707,7 +755,10 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
                             val w = 420
                             val small = Bitmap.createScaledBitmap(soft, w, (soft.height.toLong() * w / soft.width).toInt(), true)
                             soft.recycle()
-                            handler.post { snapshots[pkg] = small }
+                            handler.post {
+                                // aplikację w międzyczasie zamknięto – nie przywracaj jej starego podglądu
+                                if ((closedAt[pkg] ?: -1L) < t0) snapshots[pkg] = small
+                            }
                         }
                     }
                 }
@@ -821,6 +872,15 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
     }
 
     override fun launchPkg(pkg: String) {
+        if (pkg == packageName) {
+            // karta Gravity: przywróć otwarty ekran ustawień / instrukcji (osobny task, nie pulpit)
+            nextOwnScreen = true
+            runCatching {
+                startActivity(Intent().setClassName(this, lastOwnScreen)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_NO_ANIMATION))
+            }
+            return
+        }
         val i = packageManager.getLaunchIntentForPackage(pkg) ?: return
         i.setPackage(null)
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED or Intent.FLAG_ACTIVITY_NO_ANIMATION)
@@ -834,6 +894,9 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
     private val shownTimeout = Runnable { fireShown() }
 
     override fun awaitShown(pkg: String, cb: () -> Unit) {
+        // czekamy na pulpit, chyba że właśnie przywracamy ekran ustawień Gravity
+        shownWantScreen = pkg == packageName && nextOwnScreen
+        nextOwnScreen = false
         shownPkg = pkg
         shownSeen = false
         shownCb = cb
@@ -855,8 +918,9 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
         closedAt[pkg] = SystemClock.uptimeMillis()
         mru.remove(pkg)
         snapshots.remove(pkg)
-        // zamknij aplikację w tle (działa tylko, gdy nie jest na pierwszym planie)
-        if (pkg != lastApp) killLater(listOf(pkg), 0)
+        if (pkg == packageName) closeOwnScreens()
+        // zamknij aplikację w tle (działa tylko, gdy nie jest na pierwszym planie); bieżącą – gdy zejdzie w tło
+        if (pkg != lastApp) killLater(listOf(pkg), 0) else pendingKill = pkg
     }
 
     override fun onClearAll(pkgs: List<String>) {
@@ -869,6 +933,7 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
         closedAt.clear()
         for (p in all) closedAt[p] = now
         if (lastApp in all) lastApp = null
+        if (packageName in all) closeOwnScreens()
         killLater(all, 600)
     }
 
@@ -876,7 +941,8 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
         // Android zamyka tylko procesy już w tle – druga próba, gdy aplikacja przestanie być „poprzednią”
         for (dl in longArrayOf(delay, delay + 5000)) handler.postDelayed({
             val am = getSystemService(android.app.ActivityManager::class.java)
-            for (p in pkgs) if (p != lastApp) runCatching { am.killBackgroundProcesses(p) }
+            // nigdy własnego procesu: w nim działa pulpit i gesty
+            for (p in pkgs) if (p != lastApp && p != packageName) runCatching { am.killBackgroundProcesses(p) }
         }, dl)
     }
 
@@ -884,6 +950,7 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
         if (goHome) {
             val dismissedFrom = lastApp?.takeIf { it !in mru }
             lastApp = null
+            pendingKill = null
             goHome()
             if (dismissedFrom != null) killLater(listOf(dismissedFrom), 700)
         }
@@ -927,6 +994,8 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
          * przywróć 3 przyciski i animacje okien, żeby nigdy nie zostać bez nawigacji.
          */
         private val safetyHandler = Handler(Looper.getMainLooper())
+        /** czekający na wynik bezpiecznika (np. SafetyJob → jobFinished) – nowe wywołanie ich nie gubi */
+        private val safetyDone = ArrayList<() -> Unit>()
 
         /**
          * Czy force_fsg_nav_bar=1 jest „nasze”: flaga zapisana przy chowaniu albo Gravity jest ekranem
@@ -947,6 +1016,7 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
             // przyciski przywracamy dopiero, gdy usługa nie podpięła się w ciągu 2,5 s – inaczej przy zwykłym
             // restarcie procesu (np. aktualizacja) bezpiecznik nadpisywał świeże ustawienie usługi
             safetyHandler.removeCallbacksAndMessages(null)
+            if (done != null) safetyDone += done
             safetyHandler.postDelayed({
                 // cofamy tylko ustawienie, które zrobiła Gravity – własnych gestów MIUI użytkownika nie ruszamy
                 if (instance == null) runCatching {
@@ -956,7 +1026,9 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
                         Log.w(TAG, "bezpiecznik: usługa gestów nie działa – przywracam przyciski")
                     }
                 }
-                done?.invoke()
+                val waiting = safetyDone.toList()
+                safetyDone.clear()
+                for (cb in waiting) cb()
             }, 2500)
             val cr = ctx.contentResolver
             try {

@@ -24,6 +24,7 @@ class GuideActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        OwnScreens.opened(this)
         Glass.setupWindow(this)
         val scroll = ScrollView(this)
         col = LinearLayout(this).apply {
@@ -171,5 +172,10 @@ class GuideActivity : Activity() {
 
     companion object {
         private const val REQ_HOME = 8
+    }
+
+    override fun onDestroy() {
+        OwnScreens.closed(this)
+        super.onDestroy()
     }
 }
