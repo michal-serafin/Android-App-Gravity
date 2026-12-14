@@ -153,7 +153,8 @@ class RecentsOverlay(private val svc: GestureService) {
         val x = ImageView(svc).apply {
             setImageResource(R.drawable.ic_close)
             scaleType = ImageView.ScaleType.CENTER
-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0x59FFFFFF) }
+            // szklany okrągły przycisk jak w szufladzie
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0x38FFFFFF); setStroke(px(1f), 0x33FFFFFF) }
             setOnClickListener { clearAll() }
             visibility = if (items.isEmpty()) View.GONE else View.VISIBLE
         }
@@ -323,8 +324,10 @@ class RecentsOverlay(private val svc: GestureService) {
         header.addView(ImageView(svc).apply { setImageDrawable(icon) }, LinearLayout.LayoutParams(px(28f), px(28f)))
         header.addView(TextView(svc).apply {
             text = label
-            setTextColor(Color.WHITE)
-            textSize = 17f
+            setTextColor(0xF2FFFFFF.toInt())
+            textSize = 15.5f
+            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+            setShadowLayer(6f * d, 0f, 1f * d, 0x4D000000)
             isSingleLine = true
             ellipsize = TextUtils.TruncateAt.END
             setPadding(px(9f), 0, 0, 0)
@@ -336,6 +339,8 @@ class RecentsOverlay(private val svc: GestureService) {
         val img = ImageView(svc).apply {
             outlineProvider = roundOutline(18f * d)
             clipToOutline = true
+            // cienka jasna krawędź szkła wokół karty (skaluje się razem z kartą)
+            foreground = GradientDrawable().apply { cornerRadius = 18f * d; setStroke(px(1f), 0x29FFFFFF) }
             val snap = fresh ?: host.snapshot(pkg)
             if (snap != null) {
                 scaleType = ImageView.ScaleType.CENTER_CROP
@@ -347,7 +352,8 @@ class RecentsOverlay(private val svc: GestureService) {
                 setImageDrawable(icon)
                 val pad = (cardW * 0.3f).toInt()
                 setPadding(pad, pad, pad, pad)
-                setBackgroundColor(0xFF1E1E21.toInt())
+                // szklana karta zamiast płaskiej szarej
+                setBackgroundColor(0x2EFFFFFF)
             }
         }
         v.addView(img, FrameLayout.LayoutParams(cardW.toInt(), cardH.toInt()).apply { topMargin = headerH.toInt() })

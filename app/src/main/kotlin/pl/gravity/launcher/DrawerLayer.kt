@@ -32,6 +32,10 @@ fun normText(s: String): String =
         .lowercase()
         .trim()
 
+/** szklane elementy szuflady (wyspa, lupa, pole wyszukiwania, przyciski) */
+private const val GLASS_FILL = 0x38FFFFFF
+private const val GLASS_EDGE = 0x33FFFFFF
+
 /** Zawartość jednego miejsca na pasku kolorów: kropka koloru albo (ALL) 2×3 kolorowe kropki jak w POCO. */
 class ColorDotView(ctx: Context, val group: Int) : View(ctx) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -57,11 +61,11 @@ class ColorDotView(ctx: Context, val group: Int) : View(ctx) {
         /** kolory kropek jak na pasku POCO */
         val SWATCH = intArrayOf(
             0xFFE8473F.toInt(), 0xFFF2C230.toInt(), 0xFF3DBB6B.toInt(),
-            0xFF3C7BF0.toInt(), 0xFF9B5CF0.toInt(), 0xFF2A2A2C.toInt(),
+            0xFF3C7BF0.toInt(), 0xFF9B5CF0.toInt(), 0xFF8E8E96.toInt(),
         )
         private val GRID = intArrayOf(
             0xFFE8473F.toInt(), 0xFFF2C230.toInt(), 0xFF3DBB6B.toInt(),
-            0xFF3C7BF0.toInt(), 0xFF9B5CF0.toInt(), 0xFF3A3A3C.toInt(),
+            0xFF3C7BF0.toInt(), 0xFF9B5CF0.toInt(), 0xFF8E8E96.toInt(),
         )
     }
 }
@@ -127,14 +131,17 @@ class DrawerLayer(ctx: Context, sim: Simulation, private val host: Host) : Frame
         title.apply {
             text = ctx.tr("All apps", "Wszystkie aplikacje")
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f)
+            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+            letterSpacing = -0.01f
+            setShadowLayer(8f * d, 0f, 1f * d, 0x40000000)
             gravity = Gravity.CENTER
         }
         addView(title, LayoutParams(LayoutParams.MATCH_PARENT, px(40f), Gravity.TOP))
 
         gearBtn.apply {
             setImageResource(R.drawable.ic_gear)
-            background = circle(0x33FFFFFF)
+            background = glassCircle()
             scaleType = ImageView.ScaleType.CENTER
             contentDescription = ctx.tr("App drawer settings", "Ustawienia szuflady")
             setOnClickListener { host.onDrawerSettings() }
@@ -143,7 +150,7 @@ class DrawerLayer(ctx: Context, sim: Simulation, private val host: Host) : Frame
 
         closeBtn.apply {
             setImageResource(R.drawable.ic_close)
-            background = circle(0x40000000)
+            background = glassCircle()
             scaleType = ImageView.ScaleType.CENTER
             contentDescription = ctx.tr("Close search", "Zamknij wyszukiwanie")
             visibility = View.INVISIBLE
@@ -180,7 +187,7 @@ class DrawerLayer(ctx: Context, sim: Simulation, private val host: Host) : Frame
 
         lensBtn.apply {
             setImageResource(R.drawable.ic_search)
-            background = circle(0x4DFFFFFF)
+            background = glassCircle()
             scaleType = ImageView.ScaleType.CENTER
             contentDescription = ctx.tr("Search", "Szukaj")
             setOnClickListener { openSearch() }
@@ -193,7 +200,8 @@ class DrawerLayer(ctx: Context, sim: Simulation, private val host: Host) : Frame
         searchBox.gravity = Gravity.CENTER_VERTICAL
         searchBox.background = GradientDrawable().apply {
             cornerRadius = fieldH / 2f
-            setColor(0x4DFFFFFF)
+            setColor(GLASS_FILL)
+            setStroke(px(1f), GLASS_EDGE)
         }
         searchBox.visibility = View.INVISIBLE
         val lens2 = ImageView(ctx).apply {
@@ -266,7 +274,15 @@ class DrawerLayer(ctx: Context, sim: Simulation, private val host: Host) : Frame
 
     private fun pillBg() = GradientDrawable().apply {
         cornerRadius = islandH / 2f
-        setColor(0x4DFFFFFF)
+        setColor(GLASS_FILL)
+        setStroke(px(1f), GLASS_EDGE)
+    }
+
+    /** okrągły szklany przycisk: półprzezroczyste wypełnienie i cienka jasna obwódka, jak wyspa */
+    private fun glassCircle() = GradientDrawable().apply {
+        shape = GradientDrawable.OVAL
+        setColor(GLASS_FILL)
+        setStroke(px(1f), GLASS_EDGE)
     }
 
     private fun applyInsets(insets: WindowInsets) {
