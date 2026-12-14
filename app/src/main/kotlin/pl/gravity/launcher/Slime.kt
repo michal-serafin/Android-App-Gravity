@@ -318,7 +318,8 @@ class Slime(private val world: PhysicsWorld, private val density: Float) {
                 val wf = min(1.6f, 0.22f + 0.6f * wt)   // spłaszczenie leżącej kropli
                 val ft = if (w.grabbed[i]) 0.04f else 0.08f + (wf - 0.08f) * rest[i] * min(1f, g / (0.03f * gRef) + 0.3f)
                 flatT[i] = ft
-                flat[i] += (ft - flat[i]) * min(1f, (if (w.grabbed[i]) 9f else 2.8f) * dt)
+                // w powietrzu / złapana: szybko okrągła (łezka widoczna od razu); leżąc rozlewa się wolniej
+                flat[i] += (ft - flat[i]) * min(1f, (if (w.grabbed[i] || ft < flat[i]) 9f else 2.8f) * dt)
                 if (abs(flat[i] - ft) < 0.003f) flat[i] = ft
             } else {
                 // zwykła galaretka: leżąc lekko osiada pod własnym ciężarem (zależnie od siły grawitacji)
@@ -329,8 +330,9 @@ class Slime(private val world: PhysicsWorld, private val density: Float) {
             if (water) {
                 // plusk: mocne uderzenie rozpłaszcza kroplę w placek wzdłuż powierzchni; zbiera się powoli
                 val hv0 = w.hitV[i]
-                if (hv0 > minHit) {
-                    val s = min(1f, (hv0 - minHit) / (1500f * density))
+                if (hv0 > 250f * density) {
+                    // siła plusku zależy od prędkości uderzenia w szerokim zakresie: lekkie stuknięcie – mały plusk
+                    val s = min(1f, (hv0 - 250f * density) / (4500f * density))
                     val nl = hypot(w.hitNx[i], w.hitNy[i])
                     if (s > splat[i] && nl > 0.01f) {
                         splatNew = s - splat[i]
@@ -339,7 +341,9 @@ class Slime(private val world: PhysicsWorld, private val density: Float) {
                     }
                 }
                 if (splat[i] > 0f) {
-                    splat[i] -= dt * max(0.6f, 2.4f - 0.9f * wt)   // wodniste – placek trzyma się dłużej
+                    // przy powierzchni zbiera się w ~0.3–0.6 s (wodniste dłużej); w powietrzu znika od razu
+                    val air = airT[i] > 0.04f
+                    splat[i] -= dt * (if (air) 10f else max(1.6f, 3.4f - 0.7f * wt))
                     if (splat[i] < 0.01f || w.grabbed[i]) splat[i] = 0f
                     any = true
                 }
@@ -349,7 +353,7 @@ class Slime(private val world: PhysicsWorld, private val density: Float) {
             if (water && splatNew > 0.05f) {
                 // plusk w chwili uderzenia: kropla od razu rozbryzguje się w placek (z rozpędem – lekko za daleko),
                 // dopiero potem miękka sprężyna powoli ją zbiera
-                val jump = min(1f, 0.45f + splatNew)
+                val jump = min(0.85f, 0.2f + 0.65f * splatNew)
                 for (k in 0 until K) {
                     val j = b + k
                     val d = tgt[j] - m[j]
