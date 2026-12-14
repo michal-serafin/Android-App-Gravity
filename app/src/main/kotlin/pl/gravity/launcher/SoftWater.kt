@@ -231,6 +231,7 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
         val tension = gRef * (0.25f + 6f * exp(-11f * fluidity))
         val visc = 7f
         val maxV = w.maxSpeed
+        val depen = MAX_DEPEN * density
         var anyFast = false
         repeat(sub) {
             // --- siły → prędkości, przewidywane położenia
@@ -302,6 +303,10 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
                 val b = i * K
                 for (k in 0 until K) {
                     val j = b + k
+                    // prędkość przed więzami (z sił) – więzy mogą ją wyhamować albo skręcić, ale nie przyspieszyć
+                    // ponad nią więcej niż [MAX_DEPEN]: głębokie nachodzenie rozwiązane w jednym podkroku
+                    // dawało ogromną prędkość i kropla „wystrzeliwała”
+                    val pvx = vx[j]; val pvy = vy[j]
                     var nvx = (px[j] - qx[j]) / h
                     var nvy = (py[j] - qy[j]) / h
                     if (touch[j]) {
@@ -314,6 +319,9 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
                         nvx = tvx * fr + max(vn, 0f) * nx
                         nvy = tvy * fr + max(vn, 0f) * ny
                     }
+                    val lim = sqrt(pvx * pvx + pvy * pvy) + depen
+                    val s2 = nvx * nvx + nvy * nvy
+                    if (s2 > lim * lim) { val k = lim / sqrt(s2); nvx *= k; nvy *= k }
                     vx[j] = nvx; vy[j] = nvy
                     if (nvx * nvx + nvy * nvy > SLEEP_V * SLEEP_V * density * density) anyFast = true
                 }
@@ -675,6 +683,8 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
         const val K = Slime.K
         private const val SUB = 3
         private const val ITERS = 5
+        /** ile więzy (wypychanie, pole) mogą dodać do prędkości punktu (dp/s) */
+        private const val MAX_DEPEN = 300f
         /** krople, których środki są bliżej niż ta część sumy ich zasięgów, są rozpychane całe */
         private const val CORE_SEP = 0.7f
         /** waga dociśniętych punktów przy odzyskiwaniu pola w trakcie kroku */
