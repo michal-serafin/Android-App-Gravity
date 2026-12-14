@@ -639,6 +639,10 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
         private var lastY = 0f
         private var fired = false
         private var prepared = false
+        /** najwyżej, gdzie był palec w tym geście */
+        private var maxUp = 0f
+        /** ostatnie otwarte w trakcie gestu, ale palec wrócił w dół – anulowane (powrót do aplikacji) */
+        private var cancelled = false
         private var tracker: VelocityTracker? = null
         private val dens = resources.displayMetrics.density
         private val hold = Runnable {
@@ -657,9 +661,18 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
                     downY = e.rawY; lastY = e.rawY; downX = e.rawX
                     fired = false
                     prepared = false
+                    maxUp = 0f
+                    cancelled = false
                     svc.trackStart()
                 }
                 MotionEvent.ACTION_MOVE -> {
+                    if (up > maxUp) maxUp = up
+                    // podgląd: ostatnie „zaskoczyły”, ale palec wraca w dół – zwiń je i wróć do aplikacji
+                    if (fired && !cancelled && (up < 28 * dens || up < maxUp - 90 * dens)) {
+                        cancelled = true
+                        svc.cancelRecentsGesture()
+                    }
+                    if (cancelled) return true
                     if (!fired) svc.trackMove(up, e.rawX - downX)
                     if (up > 12 * dens && !prepared) {
                         prepared = true
@@ -685,7 +698,9 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
                     vt.computeCurrentVelocity(1000)
                     val vy = -vt.yVelocity
                     Log.d(TAG, "dół: puszczone up=${(up / dens).toInt()}dp vy=${(vy / dens).toInt()}dp/s fired=$fired")
-                    if (!fired && up > 36 * dens) {
+                    if (cancelled) {
+                        // już anulowane w trakcie – nic więcej
+                    } else if (!fired && up > 36 * dens && up > maxUp - 90 * dens) {
                         val recents = vy < 220 * dens && up > 90 * dens
                         svc.act(if (recents) GLOBAL_ACTION_RECENTS else GLOBAL_ACTION_HOME, this)
                     } else if (!fired && abs(up) < 10 * dens && e.eventTime - e.downTime < 350) {
@@ -907,6 +922,13 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
         if (!trackDown || recents.showing || up < 16 * d) return
         trackBmp = null
         if (recents.trackBegin(recentList(app), app, b)) recents.trackUpdate(up, dx)
+    }
+
+    /** gest od dołu: ostatnie już otwarte, ale palec wrócił w dół – zamknij je, bieżąca aplikacja wraca */
+    internal fun cancelRecentsGesture() {
+        Haptics.tick(this)
+        if (recents.tracking) recents.trackCancel()
+        else if (recents.showing) recents.close()
     }
 
     internal fun trackEnd() {
