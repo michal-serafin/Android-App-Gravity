@@ -186,9 +186,13 @@ class Simulation(ctx: Context, private val sensors: SensorHub, private val name:
         }
         resetSleepCheck()
         val calm = len(sensors.linear) < 0.8f && len(sensors.omega) < 0.4f
-        if (maxD < 2f * density && maxAv < 0.6f && calm) {
+        val still = maxD < 2f * density
+        // woda bez rdzenia potrafi bardzo powoli pełznąć (kałuże dopasowują się do siebie) – taki ruch też usypia,
+        // tylko po dłuższej chwili (inaczej pulpit nie zasypiał wcale)
+        val slow = soft.enabled && maxD < 5f * density
+        if ((still || slow) && maxAv < 0.6f && calm) {
             // kształty jeszcze drgają – daj im chwilę; jeśli ciała dalej stoją, dociągnij je i uśpij
-            if ((slime.busy || soft.busy) && ++calmWindows < 3) return false
+            if ((slime.busy || soft.busy || !still) && ++calmWindows < (if (still) 3 else 6)) return false
             if (slime.busy) slime.settle()
             calmWindows = 0
             w.stopAll()

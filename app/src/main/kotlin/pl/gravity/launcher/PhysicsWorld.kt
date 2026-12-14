@@ -395,6 +395,9 @@ class PhysicsWorld {
 
     fun clampBody(i: Int) {
         if (pinned[i] && grabbed[i]) return
+        // kroplę bez rdzenia trzymają w ekranie jej własne punkty – dosuwanie środka o promień od ściany
+        // podnosiło płaską kałużę przy każdym powrocie na pulpit (stos podskakiwał)
+        if (ext(i)) return
         val ax = ex(i)
         val ay = ey(i)
         x[i] = x[i].coerceIn(left + ax, max(left + ax, right - ax))
