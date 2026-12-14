@@ -77,6 +77,9 @@ class PhysicsWorld {
     var friction = 0.4f
     var surfaceFriction = 0.25f
     var rotation = true
+
+    /** obrót ciała: w wodzie krople się nie kręcą, ale widżety tak */
+    private fun rot(i: Int) = rotation && (!gel || isBox(i))
     var maxSpeed = 15000f
     var restThreshold = 100f
     /** najmocniejsze uderzenie (px/s) od ostatniego odczytu – do wibracji */
@@ -305,7 +308,7 @@ class PhysicsWorld {
             val dvx = tvx - (vx[i] - av[i] * ry)
             val dvy = tvy - (vy[i] + av[i] * rx)
             val im = invM[i]
-            val ii = if (rotation) invI[i] else 0f
+            val ii = if (rot(i)) invI[i] else 0f
             val k11 = im + ii * ry * ry
             val k12 = -ii * rx * ry
             val k22 = im + ii * rx * rx
@@ -618,7 +621,7 @@ class PhysicsWorld {
             }
             vx[i] = nvx
             vy[i] = nvy
-            if (rotation && r[i] > 0f) {
+            if (rot(i) && r[i] > 0f) {
                 // w kontakcie z sąsiadami obrót gaśnie szybciej (opór toczenia)
                 val c = min(contacts[i], 4)
                 var a = av[i] * spinDrag * (1f - 1.5f * c * h).coerceAtLeast(0.5f)
@@ -965,8 +968,8 @@ class PhysicsWorld {
         x[i] -= nx * corr * imi; y[i] -= ny * corr * imi
         x[j] += nx * corr * imj; y[j] += ny * corr * imj
 
-        val ii = if (rotation && !grabbed[i]) invI[i] else 0f
-        val ij = if (rotation && !grabbed[j]) invI[j] else 0f
+        val ii = if (rot(i) && !grabbed[i]) invI[i] else 0f
+        val ij = if (rot(j) && !grabbed[j]) invI[j] else 0f
         val rix = cpx - x[i]; val riy = cpy - y[i]
         val rjx = cpx - x[j]; val rjy = cpy - y[j]
         val rvx = (vx[j] - av[j] * rjy) - (vx[i] - av[i] * riy)
@@ -1087,8 +1090,8 @@ class PhysicsWorld {
 
         val tX = -ny
         val tY = nx
-        val iIi = if (rotation && !grabbed[i] && ai > 0f) 2f * invM[i] / (ai * ai) else 0f
-        val iIj = if (rotation && !grabbed[j] && aj > 0f) 2f * invM[j] / (aj * aj) else 0f
+        val iIi = if (rot(i) && !grabbed[i] && ai > 0f) 2f * invM[i] / (ai * ai) else 0f
+        val iIj = if (rot(j) && !grabbed[j] && aj > 0f) 2f * invM[j] / (aj * aj) else 0f
         val vt = rvx * tX + rvy * tY - av[j] * aj - av[i] * ai
         val k = ims + iIi * ai * ai + iIj * aj * aj
         val maxF = friction * jn
@@ -1164,7 +1167,7 @@ class PhysicsWorld {
         contacts[i]++
         noteSupport(i, -nx, -ny)
         val im = invM[i]
-        val ii = if (rotation) invI[i] else 0f
+        val ii = if (rot(i)) invI[i] else 0f
         val rx = cpx - x[i]
         val ry = cpy - y[i]
         val vcx = vx[i] - av[i] * ry
@@ -1227,7 +1230,7 @@ class PhysicsWorld {
         val jn = -(1f + e) * vn
         val tX = -ny
         val tY = nx
-        val iI = if (rotation && arm > 0f) 2f / (arm * arm) else 0f
+        val iI = if (rot(i) && arm > 0f) 2f / (arm * arm) else 0f
         val vt = vx[i] * tX + vy[i] * tY - av[i] * arm
         val k = 1f + iI * arm * arm
         // ściany są śliskie: napór stosu dociskał ikony do boku, a tarcie trzymało je w słupku nad stosem

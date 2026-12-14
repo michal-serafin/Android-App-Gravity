@@ -674,7 +674,6 @@ class MainActivity : Activity(), HomePage.Host, DockView.Host, Workspace.Listene
             // tarcie między kroplami 4% (przy zerowym zachowywały się dziwnie – ślizgały się bez końca)
             homeSim.world.friction = 0.04f
             homeSim.world.surfaceFriction = (0.07f - 0.1f * wq).coerceAtLeast(0.005f)
-            homeSim.world.rotation = false
             homeSim.world.terminalSpeed = 2200f * resources.displayMetrics.density
         } else homeSim.world.terminalSpeed = 0f
         homeSim.wake()
