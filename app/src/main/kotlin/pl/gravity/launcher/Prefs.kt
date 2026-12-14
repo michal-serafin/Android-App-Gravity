@@ -52,7 +52,13 @@ class Prefs(ctx: Context) {
                 sp.edit().putFloat("wateriness", old * 0.6f).putBoolean("wateriness_v2", true).apply()
                 return old * 0.6f
             }
-            return f("wateriness", 0.6f)
+            // kolejna zmiana skali: poprzednie 100% to teraz 50%
+            if (!sp.contains("wateriness_v3")) {
+                val old = f("wateriness", 0.6f)
+                sp.edit().putFloat("wateriness", old * 0.5f).putBoolean("wateriness_v3", true).apply()
+                return old * 0.5f
+            }
+            return f("wateriness", 0.3f)
         }
         set(v) = putF("wateriness", v)
 
