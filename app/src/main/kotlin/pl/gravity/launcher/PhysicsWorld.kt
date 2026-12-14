@@ -163,6 +163,8 @@ class PhysicsWorld {
      */
     var compressFix = true
     var grabPasses = 10
+    /** 0 – bez obsługi sufitu, 1 – rozsuwanie po równo, 2 – sufit jak lustrzana podłoga */
+    var ceilMode = 2
     private var pressed = BooleanArray(0)
     /** dotyka ściany naprzeciw grawitacji („sufitu”) – bez propagacji w dół stosu */
     private var atCeil = BooleanArray(0)
@@ -359,9 +361,11 @@ class PhysicsWorld {
                 projecting = true
                 if (compressFix) markPressed()
                 // przeciąganie palcem gwałtownie ściska stos – więcej przejść, żeby ikony nie wchodziły w siebie
-                repeat(if (compressFix && anyGrab) grabPasses else hardPasses) {
+                repeat(if (compressFix && anyGrab && ceilMode == 1) grabPasses else hardPasses) {
                     clampFree()
-                    solvePairsOrdered()
+                    solvePairsOrdered(false)
+                    // sufit: drugi przebieg od góry, żeby dociśnięcie zeszło po stosie w jednym kroku
+                    if (compressFix && ceilMode == 2 && anyPressed()) solvePairsOrdered(true)
                 }
                 clampFree()
                 projecting = false
@@ -505,9 +509,11 @@ class PhysicsWorld {
     }
 
     /** jak [solvePairs], ale komórki od spodu stosu (zgodnie z grawitacją) w górę */
-    private fun solvePairsOrdered() {
-        val rowDown = gy > 0f
-        val colDown = gx > 0f
+    private fun anyPressed(): Boolean { for (i in 0 until n) if (pressed[i]) return true; return false }
+
+    private fun solvePairsOrdered(fromTop: Boolean) {
+        val rowDown = (gy > 0f) != fromTop
+        val colDown = (gx > 0f) != fromTop
         for (ri in 0 until rows) {
             val rr = if (rowDown) rows - 1 - ri else ri
             for (ci in 0 until cols) {
@@ -815,16 +821,31 @@ class PhysicsWorld {
             // twarde rozsunięcie: niższe ciało (dalej wzdłuż grawitacji) jest podporą
             var wi = imi
             var wj = imj
-            val squeezed = compressFix && (anyGrab || pressed[i] || pressed[j])
-            // ściśnięcie przechodzi w dół po stosie: sąsiad wciśnięty przez ściśnięte ciało też jest ściśnięty
-            if (compressFix && (pressed[i] || pressed[j]) && pen > 1f) { pressed[i] = true; pressed[j] = true }
-            if (asymSupport && !squeezed && gx * gx + gy * gy > 1f) {
+            val atTop = compressFix && (pressed[i] || pressed[j])
+            if (ceilMode == 1) {
+                // (stary wariant) rozsuwanie po równo przy ściśnięciu
+                val squeezed = compressFix && (anyGrab || atTop)
+                if (atTop && pen > 1f) { pressed[i] = true; pressed[j] = true }
+                if (asymSupport && !squeezed && gx * gx + gy * gy > 1f) {
+                    val di = x[i] * gx + y[i] * gy
+                    val dj = x[j] * gx + y[j] * gy
+                    val eps = 0.25f * sqrt(gx * gx + gy * gy)
+                    if (di > dj + eps && wj > 0f) wi = 0f
+                    else if (dj > di + eps && wi > 0f) wj = 0f
+                }
+            } else if (asymSupport && gx * gx + gy * gy > 1f) {
+                // podłoga: niższe ciało jest podporą. sufit jak lustrzana podłoga: przy ciałach dociśniętych do sufitu
+                // podporą jest wyższe (bliżej sufitu), a odpychane jest niższe – dociśnięcie schodzi w dół po stosie
                 val di = x[i] * gx + y[i] * gy
                 val dj = x[j] * gx + y[j] * gy
-                val g = sqrt(gx * gx + gy * gy)
-                val eps = 0.25f * g
-                if (di > dj + eps && wj > 0f) wi = 0f
-                else if (dj > di + eps && wi > 0f) wj = 0f
+                val eps = 0.25f * sqrt(gx * gx + gy * gy)
+                if (atTop && ceilMode == 2) {
+                    if (di + eps < dj && wj > 0f) { wi = 0f; if (pen > 1f) pressed[j] = true }
+                    else if (dj + eps < di && wi > 0f) { wj = 0f; if (pen > 1f) pressed[i] = true }
+                } else {
+                    if (di > dj + eps && wj > 0f) wi = 0f
+                    else if (dj > di + eps && wi > 0f) wj = 0f
+                }
             }
             val ws = wi + wj
             if (ws <= 0f) return
