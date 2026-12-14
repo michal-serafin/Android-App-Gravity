@@ -117,8 +117,6 @@ class PhysicsWorld {
     /** podparcie po lewej / prawej stronie linii grawitacji (stabilne leżenie = obie strony albo dno) */
     private var supL = BooleanArray(0)
     private var supR = BooleanArray(0)
-    /** coś leży pod ciałem (styk wzdłuż grawitacji) – sąsiad obok w poziomie się nie liczy */
-    private var supB = BooleanArray(0)
     private var gnx = 0f
     private var gny = 0f
     private var gFlat = true
@@ -147,17 +145,15 @@ class PhysicsWorld {
     /** (dx,dy) – kierunek od ciała do tego, co je podpiera */
     private fun noteSupport(i: Int, dx: Float, dy: Float) {
         if (!sleepEnabled) return
-        if (gFlat) { supL[i] = true; supR[i] = true; supB[i] = true; return }
+        if (gFlat) { supL[i] = true; supR[i] = true; return }
         val d = dx * gnx + dy * gny
         if (d < -0.1f) return            // podpora nad ciałem nie trzyma
-        if (d > 0.3f) supB[i] = true
         if (d > 0.92f) { supL[i] = true; supR[i] = true; return }   // dno / ikona dokładnie pod spodem
         val c = gnx * dy - gny * dx
         if (c > 0.05f) supR[i] = true else if (c < -0.05f) supL[i] = true
     }
 
-    /** stabilnie podparte: coś pod spodem i oparcie z obu stron (rząd wiszący pod sufitem się nie liczy) */
-    private fun stable(i: Int) = supL[i] && supR[i] && supB[i]
+    private fun stable(i: Int) = supL[i] && supR[i]
     private var projecting = false
 
     /**
@@ -166,21 +162,26 @@ class PhysicsWorld {
      * i wchodziły w siebie. W takich miejscach pary rozsuwamy symetrycznie.
      */
     var compressFix = true
+    var grabPasses = 10
     private var pressed = BooleanArray(0)
+    /** dotyka ściany naprzeciw grawitacji („sufitu”) – bez propagacji w dół stosu */
+    private var atCeil = BooleanArray(0)
     private var anyGrab = false
 
     private fun markPressed() {
         if (pressed.size != n) pressed = BooleanArray(n)
+        if (atCeil.size != n) atCeil = BooleanArray(n)
         anyGrab = false
         for (i in 0 until n) if (grabbed[i]) { anyGrab = true; break }
         val g = sqrt(gx * gx + gy * gy)
-        if (g < 1f) { pressed.fill(false); return }
+        if (g < 1f) { pressed.fill(false); atCeil.fill(false); return }
         val ux = gx / g
         val uy = gy / g
         for (i in 0 until n) {
             // dotyka ściany po stronie „w górę” (naprzeciw grawitacji)
             pressed[i] = (uy > 0.3f && y[i] - ey(i) <= top + 1.5f) || (uy < -0.3f && y[i] + ey(i) >= bottom - 1.5f) ||
                 (ux > 0.3f && x[i] - ex(i) <= left + 1.5f) || (ux < -0.3f && x[i] + ex(i) >= right - 1.5f)
+            atCeil[i] = pressed[i]
         }
     }
 
@@ -214,7 +215,6 @@ class PhysicsWorld {
         asleep = BooleanArray(count)
         supL = BooleanArray(count)
         supR = BooleanArray(count)
-        supB = BooleanArray(count)
         still = FloatArray(count)
         sleepR = FloatArray(count)
     }
@@ -347,7 +347,7 @@ class PhysicsWorld {
             solvePins(h)
             integrate(h)
             contacts.fill(0)
-            if (sleepEnabled) { supL.fill(false); supR.fill(false); supB.fill(false) }
+            if (sleepEnabled) { supL.fill(false); supR.fill(false) }
             buildGrid()
             repeat(iters) { it2 ->
                 countSleeping = it2 == 0
@@ -358,7 +358,8 @@ class PhysicsWorld {
             if (hardContacts && (hardEvery || s == sub - 1)) {
                 projecting = true
                 if (compressFix) markPressed()
-                repeat(hardPasses) {
+                // przeciąganie palcem gwałtownie ściska stos – więcej przejść, żeby ikony nie wchodziły w siebie
+                repeat(if (compressFix && anyGrab) grabPasses else hardPasses) {
                     clampFree()
                     solvePairsOrdered()
                 }
@@ -560,11 +561,13 @@ class PhysicsWorld {
         for (i in 0 until n) {
             if (grabbed[i] || ghost[i]) continue
             if (asleep[i]) {
-                if (contacts[i] == 0 || !stable(i)) wakeBody(i)   // straciło podparcie
+                if (contacts[i] == 0 || !stable(i) || (compressFix && atCeil.size == n && atCeil[i])) wakeBody(i)   // straciło podparcie / wisi pod sufitem
                 continue
             }
             val v2 = vx[i] * vx[i] + vy[i] * vy[i]
-            if (contacts[i] > 0 && stable(i) && v2 < s2) {
+            // przy suficie nie zasypia (inaczej rząd pod sufitem mógł zasnąć w powietrzu, podparty z boków)
+            val ceil = compressFix && atCeil.size == n && atCeil[i]
+            if (contacts[i] > 0 && stable(i) && !ceil && v2 < s2) {
                 still[i] += h
                 if (still[i] >= sleepTime) {
                     asleep[i] = true
@@ -584,8 +587,8 @@ class PhysicsWorld {
         val s2 = settleSpeed * settleSpeed
         for (i in 0 until n) {
             if (grabbed[i] || contacts[i] < 2) continue
-            // tłumimy tylko ciała, które na czymś leżą – grupka odklejająca się od sufitu ma swobodnie spadać
-            if (sleepEnabled && !supB[i]) continue
+            // przy suficie bez tłumienia: grupka dotykająca sufitu ma swobodnie spaść, a nie pełznąć ~9 px/s
+            if (compressFix && atCeil.size == n && atCeil[i]) continue
             val v2 = vx[i] * vx[i] + vy[i] * vy[i]
             if (v2 < s2) {
                 vx[i] *= 0.3f; vy[i] *= 0.3f
