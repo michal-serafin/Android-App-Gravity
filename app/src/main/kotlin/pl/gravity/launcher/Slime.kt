@@ -243,12 +243,11 @@ class Slime(private val world: PhysicsWorld, private val density: Float) {
         plane(1f, 0f, w.right - x)
         plane(0f, -1f, y - w.top)
         plane(0f, 1f, w.bottom - y)
-        // plusk: strona przy ścianie / suficie / sąsiedzie „przykleja się” do powierzchni (bez szpary)
-        val sp = splat[i]
-        if (sp > 0.05f) for (k in 0 until K) {
-            if (lim[k] < 1.5f && tgt[b + k] < lim[k]) tgt[b + k] += (lim[k] - tgt[b + k]) * min(1f, sp * 1.5f)
-        }
-        // przycięcie + oddanie brakującej powierzchni wolnym bokom (kilka przejść)
+        // styk: kropla zawsze dopływa do powierzchni, której dotyka jej rdzeń w fizyce (sąsiad, ściana, podłoga,
+        // widżet) – widoczny styk = styk w fizyce, bez szpar; przy plusku także do powierzchni nieco dalej
+        val reach = world.coreK + 0.3f + 0.4f * splat[i]
+        for (k in 0 until K) if (lim[k] < reach) tgt[b + k] = lim[k]
+        // przycięcie + wyrównanie powierzchni na wolnych bokach (nadmiar – chudną, brak – wydymają się)
         repeat(4) {
             var all = 0f
             var free = 0f
@@ -259,8 +258,8 @@ class Slime(private val world: PhysicsWorld, private val density: Float) {
                 if (tgt[b + k] < lim[k] * 0.999f) free += v
             }
             val need = K.toFloat() - all
-            if (need <= 0.001f * K || free < 1e-3f) return@repeat
-            val s = sqrt((free + need) / free).coerceAtMost(1.35f)
+            if (abs(need) <= 0.002f * K || free < 1e-3f) return@repeat
+            val s = sqrt(max(0.3f, (free + need) / free)).coerceIn(0.75f, 1.35f)
             for (k in 0 until K) if (tgt[b + k] < lim[k] * 0.999f) tgt[b + k] *= s
         }
         for (k in 0 until K) if (tgt[b + k] > lim[k]) tgt[b + k] = lim[k]
@@ -406,6 +405,13 @@ class Slime(private val world: PhysicsWorld, private val density: Float) {
                 }
             }
             convex(m, mv, b)
+            if (water) {
+                // twarda granica: nawet falując kropla nie wchodzi w sąsiada, ścianę ani widżet
+                for (k in 0 until K) {
+                    val j = b + k
+                    if (m[j] > lim[k]) { m[j] = lim[k]; if (mv[j] > 0f) mv[j] = 0f }
+                }
+            }
             // --- pole powierzchni stałe (łagodnie, żeby nie dodawać energii)
             var s2 = 0f
             var t2 = 0f
