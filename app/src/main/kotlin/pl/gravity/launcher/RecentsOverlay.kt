@@ -900,7 +900,9 @@ class RecentsOverlay(private val svc: GestureService) {
                     val dx = e.rawX - x0
                     if (dragging) {
                         val fling = abs(vx) > 900 * d && sign(vx) == sign(dx)
-                        if (abs(dx) > cardW * 0.4f || fling) dismiss(item, if (dx != 0f) sign(dx) else sign(vx))
+                        // próg przesunięcia: jedna karta 60%, wiele kart 80% dawnego (0.4 szerokości karty)
+                        val need = cardW * 0.4f * (if (single) 0.6f else 0.8f)
+                        if (abs(dx) > need || fling) dismiss(item, if (dx != 0f) sign(dx) else sign(vx))
                         else if (spiral) springBackDrag(item)
                         else v.animate().translationX(0f).alpha(1f).setDuration(200).setInterpolator(ease).start()
                     } else if (decided && spiral) {
