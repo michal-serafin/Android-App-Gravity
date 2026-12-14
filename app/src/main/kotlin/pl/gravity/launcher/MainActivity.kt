@@ -393,9 +393,24 @@ class MainActivity : Activity(), HomePage.Host, DockView.Host, Workspace.Listene
             val pkg = pkgOf(key)
             return !installed(pkg) || apps.keys.any { pkgOf(it) == pkg && it.endsWith("#$serial") }
         }
-        // widżet, którego dostawca zniknął (system skasował jego id) – inaczej zajmował niewidzialne pola na zawsze
-        fun widgetGone(item: HomeItem) = item.type == HomeItem.WIDGET && awm.getAppWidgetInfo(item.widgetId) == null
         var changed = false
+        // widżet znika z pulpitu tylko, gdy jego aplikacja jest naprawdę odinstalowana (albo profil usunięty).
+        // Chwilowy brak informacji (aktualizacja dostawcy, wstrzymany profil pracy, karta SD) go nie kasuje –
+        // wcześniej sam brak getAppWidgetInfo usuwał widżet na zawsze, np. przy aktualizacji aplikacji.
+        fun widgetGone(item: HomeItem): Boolean {
+            if (item.type != HomeItem.WIDGET) return false
+            val info = awm.getAppWidgetInfo(item.widgetId)
+            if (info != null) {
+                // starszy zapis bez dostawcy: uzupełnij, póki system go zna
+                if (item.provider.isEmpty()) { item.provider = providerKey(info); changed = true }
+                return false
+            }
+            if (item.provider.isEmpty()) return false          // nie wiemy, czyj – nie zgadujemy, zostaje
+            val serial = item.provider.substringAfterLast('#', "").toLongOrNull() ?: return false
+            if (serial != mySerial) return um.getUserForSerialNumber(serial) == null
+            val pkg = ComponentName.unflattenFromString(item.provider.substringBeforeLast('#'))?.packageName ?: return false
+            return !installed(pkg)
+        }
         for (p in model.pages) if (p.removeAll { (!it.isWidget && gone(it.appKey)) || widgetGone(it) }) changed = true
         if (model.dock.removeAll { gone(it) }) changed = true
         if (changed) model.save()
@@ -1271,8 +1286,15 @@ class MainActivity : Activity(), HomePage.Host, DockView.Host, Workspace.Listene
         addWidget(id, info)
     }
 
+    /** „pakiet/klasa#numer profilu” dostawcy widżetu (zapisywany przy widżecie na pulpicie) */
+    private fun providerKey(info: AppWidgetProviderInfo): String {
+        val serial = getSystemService(UserManager::class.java).getSerialNumberForUser(info.profile)
+        return info.provider.flattenToString() + "#" + serial
+    }
+
     private fun addWidget(id: Int, info: AppWidgetProviderInfo) {
         val pl = pendingPlace
+        val prov = providerKey(info)
         val p: Int
         if (pl != null) {
             // widżet z importu: dokładnie to miejsce, jeśli wolne
@@ -1280,14 +1302,14 @@ class MainActivity : Activity(), HomePage.Host, DockView.Host, Workspace.Listene
             val w = pl.w.coerceIn(1, cols)
             val h = pl.h.coerceIn(1, rows)
             if (model.isFree(pl.page, pl.x, pl.y, w, h, cols, rows)) {
-                model.pages[pl.page] += HomeItem(HomeItem.WIDGET, widgetId = id, x = pl.x, y = pl.y, spanX = w, spanY = h)
+                model.pages[pl.page] += HomeItem(HomeItem.WIDGET, widgetId = id, x = pl.x, y = pl.y, spanX = w, spanY = h, provider = prov)
                 p = pl.page
             } else {
-                p = model.addToFirstFree(HomeItem(HomeItem.WIDGET, widgetId = id, spanX = w, spanY = h), cols, rows, pl.page)
+                p = model.addToFirstFree(HomeItem(HomeItem.WIDGET, widgetId = id, spanX = w, spanY = h, provider = prov), cols, rows, pl.page)
             }
         } else {
             val (sx, sy) = spanFor(info)
-            p = model.addToFirstFree(HomeItem(HomeItem.WIDGET, widgetId = id, spanX = sx, spanY = sy), cols, rows, workspace.currentPage)
+            p = model.addToFirstFree(HomeItem(HomeItem.WIDGET, widgetId = id, spanX = sx, spanY = sy, provider = prov), cols, rows, workspace.currentPage)
         }
         if (p < 0) {
             widgetHost.deleteAppWidgetId(id)

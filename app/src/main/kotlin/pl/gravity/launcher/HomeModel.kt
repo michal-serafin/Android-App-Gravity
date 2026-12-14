@@ -12,6 +12,11 @@ class HomeItem(
     var y: Int = 0,
     var spanX: Int = 1,
     var spanY: Int = 1,
+    /**
+     * widżet: dostawca jako „pakiet/klasa#numer profilu” – żeby odróżnić aplikację naprawdę odinstalowaną
+     * od chwilowego braku (aktualizacja dostawcy, wstrzymany profil pracy); pusty = nieznany (starszy zapis)
+     */
+    var provider: String = "",
 ) {
     /** widżet systemowy albo wbudowany (zegar) – prostokąt na siatce */
     val isWidget get() = type != APP
@@ -50,6 +55,7 @@ class HomeModel(private val prefs: Prefs) {
                             widgetId = it.optInt("id", -1),
                             x = it.optInt("x"), y = it.optInt("y"),
                             spanX = it.optInt("w", 1), spanY = it.optInt("h", 1),
+                            provider = it.optString("p"),
                         )
                     }
                     pages += list
@@ -73,6 +79,7 @@ class HomeModel(private val prefs: Prefs) {
                 arr.put(JSONObject().apply {
                     put("t", it.type); put("k", it.appKey); put("id", it.widgetId)
                     put("x", it.x); put("y", it.y); put("w", it.spanX); put("h", it.spanY)
+                    if (it.provider.isNotEmpty()) put("p", it.provider)
                 })
             }
             pa.put(arr)
