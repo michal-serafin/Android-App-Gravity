@@ -537,8 +537,8 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
     private var lastRecents = 0L
 
     /**
-     * Ostatnie aplikacje launchera POCO. Systemowa animacja (wjazd z boku) jest wyłączona;
-     * zamiast niej ciemna „kurtyna” wznosi się od dołu, a pod nią pojawiają się karty.
+     * Ostatnie aplikacje launchera POCO. Zamiast systemowej animacji (wjazd z boku) karty wjeżdżają od dołu
+     * (własna animacja), a ciemna „kurtyna” wznosi się razem z nimi.
      */
     private fun openRecents() {
         val now = SystemClock.uptimeMillis()
@@ -566,9 +566,10 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
         // od razu uruchom ostatnie (kurtyna jedzie równolegle, nic nie czeka na animację)
         run {
             val ok = try {
+                // własna animacja od dołu (HyperOS nie respektuje już flagi „bez animacji” i podkładał wjazd z boku)
                 startActivity(
-                    Intent().setComponent(RECENTS)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION),
+                    Intent().setComponent(RECENTS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    ActivityOptions.makeCustomAnimation(this, R.anim.recents_enter, R.anim.recents_exit).toBundle(),
                 )
                 true
             } catch (e: Throwable) {
