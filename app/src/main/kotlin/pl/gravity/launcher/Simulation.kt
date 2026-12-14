@@ -25,6 +25,8 @@ class Simulation(ctx: Context, private val sensors: SensorHub, private val name:
     }
 
     val world = PhysicsWorld()
+    /** ikony jak żelki (spłaszczenie przy uderzeniu, wydłużenie w locie, rozciąganie palcami) */
+    val squish: Squish
     var listener: Listener? = null
     var onActiveChanged: ((Boolean) -> Unit)? = null
 
@@ -54,6 +56,7 @@ class Simulation(ctx: Context, private val sensors: SensorHub, private val name:
     private var checkY = FloatArray(0)
 
     init {
+        squish = Squish(world, density)
         sensors.register(this)
     }
 
@@ -102,6 +105,7 @@ class Simulation(ctx: Context, private val sensors: SensorHub, private val name:
             Haptics.impact(appCtx, ((world.impactMax - world.impactMin) / (2200f * density)).coerceIn(0f, 1f))
             world.impactMax = 0f
         }
+        squish.update(dt)
         listener?.onSimFrame()
         if (checkSleep(dt)) stop() else choreographer.postFrameCallback(this)
     }
@@ -152,7 +156,7 @@ class Simulation(ctx: Context, private val sensors: SensorHub, private val name:
             grabbed = true
             break
         }
-        if (grabbed || listener?.isSimBusy() == true) {
+        if (grabbed || squish.busy || listener?.isSimBusy() == true) {
             checkTimer = 0f
             return false
         }

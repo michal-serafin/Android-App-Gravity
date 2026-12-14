@@ -86,6 +86,11 @@ class SettingsActivity : Activity() {
         seek(tr("Bounciness on home (edges)", "Sprężystość na pulpicie (krawędzie)"), 0f, 0.95f, prefs.bounce, ::pct) { prefs.bounce = it }
         seek(tr("Bounciness on home (between icons)", "Sprężystość na pulpicie (między ikonami)"), 0f, 0.95f, prefs.bodyBounce, ::pct) { prefs.bodyBounce = it }
         seek(tr("Friction", "Tarcie"), 0f, 1f, prefs.friction, ::pct) { prefs.friction = it }
+        seek(tr("Squishiness (jelly icons)", "Squishiness (ikony jak żelki)"), 0f, 1f, prefs.squish, ::pct) { prefs.squish = it }
+        hint(tr(
+            "Icons squash when they hit something and stretch in fast flight. From 50% you can also stretch an icon with two fingers. 0% = rigid.",
+            "Ikony spłaszczają się przy uderzeniu i wydłużają w szybkim locie. Od 50% można też rozciągnąć ikonę dwoma palcami. 0% = sztywne.",
+        ))
         switch(tr("Icons rotate", "Obracanie się ikon"), prefs.rotation) { prefs.rotation = it }
         switch(tr("Gravity button on home screen", "Przycisk grawitacji na pulpicie"), prefs.showGravityButton) { prefs.showGravityButton = it }
         switch(tr("Reset icon positions when the screen locks", "Reset ułożenia ikon przy zablokowaniu ekranu"), prefs.autoGravity) { prefs.autoGravity = it }

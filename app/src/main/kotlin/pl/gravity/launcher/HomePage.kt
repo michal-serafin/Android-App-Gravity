@@ -37,6 +37,8 @@ class HomePage(ctx: Context, private val host: Host) : ViewGroup(ctx), Simulatio
         fun onEmptyLongPress(page: HomePage)
         /** dwa szybkie dotknięcia pustego miejsca (blokada ekranu) */
         fun onEmptyDoubleTap(page: HomePage)
+        /** tryb grawitacji: ikona przytrzymana w miejscu */
+        fun onGravityItemLongPress(item: HomeItem) {}
     }
 
     val items = ArrayList<HomeItem>()
@@ -353,6 +355,7 @@ class HomePage(ctx: Context, private val host: Host) : ViewGroup(ctx), Simulatio
             sim = null
             releaseAllGrabs(s)
         }
+        clearSquish()
         if (!animate) {
             for (v in itemViews) {
                 v.translationX = 0f; v.translationY = 0f; v.rotation = 0f
@@ -397,7 +400,59 @@ class HomePage(ctx: Context, private val host: Host) : ViewGroup(ctx), Simulatio
                 v.scaleX = if (g) 1.1f else 1f
                 v.scaleY = v.scaleX
             }
+            applySquish(i, v)
         }
+    }
+
+    private val squishM = android.graphics.Matrix()
+
+    /**
+     * Squish jako dodatkowa macierz widoku (Android 10+). RenderNode stosuje ją po left/top, a przed
+     * translation/rotation – więc środek to (w/2 + translationX, h/2 + translationY) w osiach ekranu.
+     */
+    private fun applySquish(i: Int, v: View) {
+        if (android.os.Build.VERSION.SDK_INT < 29 || v !is IconView) return   // widżety zostają sztywne
+        val sq = sim?.squish ?: return
+        val on = sq.fill(i, v.width / 2f + v.translationX, v.height / 2f + v.translationY, squishM)
+        if (on) {
+            v.animationMatrix = squishM
+            v.setTag(R.id.tag_squish, true)
+        } else if (v.getTag(R.id.tag_squish) == true) {
+            v.animationMatrix = null
+            v.setTag(R.id.tag_squish, null)
+        }
+    }
+
+    private fun clearSquish() {
+        if (android.os.Build.VERSION.SDK_INT < 29) return
+        for (v in itemViews) if (v.getTag(R.id.tag_squish) == true) {
+            v.animationMatrix = null
+            v.setTag(R.id.tag_squish, null)
+        }
+    }
+
+    // ---- dwa palce na jednej ikonie: rozciąganie (squish)
+    private var stretchBody = -1
+    private var stretchA = -1
+    private var stretchB = -1
+    private var stretchD0 = 0f
+
+    private fun pointerXY(e: MotionEvent, id: Int): FloatArray? {
+        val k = e.findPointerIndex(id)
+        return if (k < 0) null else floatArrayOf(e.getX(k), e.getY(k))
+    }
+
+    // ---- przytrzymanie ikony w trybie grawitacji: menu
+    private var gravLongId = -1
+    private val gravLongPress = Runnable {
+        val s = sim ?: return@Runnable
+        val g = grabs[gravLongId] ?: return@Runnable
+        if (g.moved || g.body >= items.size) return@Runnable
+        grabs.remove(gravLongId)
+        if (g.body < s.world.n) s.world.grabbed[g.body] = false
+        gravLongId = -1
+        Haptics.tick(context)
+        host.onGravityItemLongPress(items[g.body])
     }
 
     private class Grab(val body: Int, val offX: Float, val offY: Float, val downX: Float, val downY: Float, val t: Long) {
@@ -461,15 +516,48 @@ class HomePage(ctx: Context, private val host: Host) : ViewGroup(ctx), Simulatio
                     }
                     parent?.requestDisallowInterceptTouchEvent(true)
                     s.wake()
+                    // ikona aplikacji przytrzymana w miejscu → jej menu (także w trybie grawitacji)
+                    removeCallbacks(gravLongPress)
+                    if (e.actionMasked == MotionEvent.ACTION_DOWN && i < items.size && !items[i].isWidget) {
+                        gravLongId = e.getPointerId(idx)
+                        postDelayed(gravLongPress, longMs)
+                    }
+                } else if (i >= 0 && stretchBody < 0 && s.squish.canStretch()) {
+                    // drugi palec na tej samej ikonie: rozciąganie
+                    val first = grabs.entries.firstOrNull { it.value.body == i }
+                    if (first != null) {
+                        removeCallbacks(gravLongPress)
+                        first.value.moved = true          // to już nie stuknięcie
+                        stretchBody = i
+                        stretchA = first.key
+                        stretchB = e.getPointerId(idx)
+                        val a = pointerXY(e, stretchA)
+                        stretchD0 = if (a != null) hypot(px - a[0], py - a[1]).coerceAtLeast(1f) else 1f
+                        pinchStart = 0f                   // to nie uszczypnięcie pulpitu
+                        parent?.requestDisallowInterceptTouchEvent(true)
+                        s.wake()
+                    }
                 }
             }
             MotionEvent.ACTION_MOVE -> {
                 if (emptyDownT > 0 && hypot(e.x - downX, e.y - downY) > slop) removeCallbacks(longPress)
+                if (stretchBody >= 0) {
+                    val a = pointerXY(e, stretchA)
+                    val b = pointerXY(e, stretchB)
+                    if (a != null && b != null) {
+                        val dx = b[0] - a[0]; val dy = b[1] - a[1]
+                        s.squish.stretch(stretchBody, dx, dy, hypot(dx, dy) / stretchD0)
+                        s.wake()
+                    }
+                }
                 for (k in 0 until e.pointerCount) {
                     val g = grabs[e.getPointerId(k)] ?: continue
                     val px = e.getX(k)
                     val py = e.getY(k)
-                    if (!g.moved && hypot(px - g.downX, py - g.downY) > slop) g.moved = true
+                    if (!g.moved && hypot(px - g.downX, py - g.downY) > slop) {
+                        g.moved = true
+                        removeCallbacks(gravLongPress)
+                    }
                     if (g.moved && g.body < w.n) {
                         w.tx[g.body] = px - g.offX
                         w.ty[g.body] = py - g.offY
@@ -479,7 +567,14 @@ class HomePage(ctx: Context, private val host: Host) : ViewGroup(ctx), Simulatio
             }
             MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_UP -> {
                 removeCallbacks(longPress)
+                removeCallbacks(gravLongPress)
                 val id = e.getPointerId(e.actionIndex)
+                if (stretchBody >= 0 && (id == stretchA || id == stretchB)) {
+                    // puszczone – ikona odskakuje z drganiem
+                    s.squish.release(stretchBody)
+                    stretchBody = -1
+                    s.wake()
+                }
                 val g = grabs.remove(id)
                 if (g != null && g.body < w.n) {
                     w.grabbed[g.body] = false
@@ -502,7 +597,12 @@ class HomePage(ctx: Context, private val host: Host) : ViewGroup(ctx), Simulatio
                     tracker = null
                 }
             }
-            MotionEvent.ACTION_CANCEL -> { removeCallbacks(longPress); releaseAllGrabs(s) }
+            MotionEvent.ACTION_CANCEL -> {
+                removeCallbacks(longPress)
+                removeCallbacks(gravLongPress)
+                if (stretchBody >= 0) { s.squish.release(stretchBody); stretchBody = -1 }
+                releaseAllGrabs(s)
+            }
         }
         return true
     }

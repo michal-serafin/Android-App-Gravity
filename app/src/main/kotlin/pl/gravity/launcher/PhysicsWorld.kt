@@ -85,6 +85,14 @@ class PhysicsWorld {
     /** maks. prędkość obrotu ikony (rad/s) – bez tego ciasny stos potrafi kręcić się w nieskończoność */
     var maxSpin = 22f
     private var contacts = IntArray(0)
+    /** najmocniejsze uderzenie każdego ciała od ostatniego odczytu (Squish): prędkość i normalna zderzenia */
+    var hitV = FloatArray(0)
+    var hitNx = FloatArray(0)
+    var hitNy = FloatArray(0)
+
+    private fun noteHit(i: Int, v: Float, nx: Float, ny: Float) {
+        if (v > hitV[i]) { hitV[i] = v; hitNx[i] = nx; hitNy[i] = ny }
+    }
 
     /**
      * Twarde granice (szuflada): na końcu każdego podkroku ciała są rozsuwane czysto pozycyjnie,
@@ -113,7 +121,8 @@ class PhysicsWorld {
     var wakeSpeed = 90f
     /** zmiana wektora grawitacji (px/s²), która budzi cały stos; ustawiana przez symulację */
     var wakeAccel = 0f
-    private var asleep = BooleanArray(0)
+    var asleep = BooleanArray(0)
+        private set
     /** podparcie po lewej / prawej stronie linii grawitacji (stabilne leżenie = obie strony albo dno) */
     private var supL = BooleanArray(0)
     private var supR = BooleanArray(0)
@@ -214,6 +223,7 @@ class PhysicsWorld {
         grabbed = BooleanArray(count)
         tx = FloatArray(count); ty = FloatArray(count)
         contacts = IntArray(count)
+        hitV = FloatArray(count); hitNx = FloatArray(count); hitNy = FloatArray(count)
         asleep = BooleanArray(count)
         supL = BooleanArray(count)
         supR = BooleanArray(count)
@@ -772,6 +782,7 @@ class PhysicsWorld {
         val vn = rvx * nx + rvy * ny
         if (vn >= 0f) return
         if (-vn > impactMin && !grabbed[i] && !grabbed[j] && -vn > impactMax) impactMax = -vn
+        noteHit(i, -vn, nx, ny); noteHit(j, -vn, nx, ny)
         val rni = rix * ny - riy * nx
         val rnj = rjx * ny - rjy * nx
         val e = if (-vn > restThreshold * 0.5f) bodyRestitution else 0f
@@ -877,6 +888,7 @@ class PhysicsWorld {
         val vn = rvx * nx + rvy * ny
         if (vn >= 0f) return
         if (-vn > impactMin && !grabbed[i] && !grabbed[j] && -vn > impactMax) impactMax = -vn
+        noteHit(i, -vn, nx, ny); noteHit(j, -vn, nx, ny)
         // między ikonami próg odbicia niższy – przy słabej grawitacji zderzenia są wolne, a mają być sprężyste
         val e = if (-vn > restThreshold * 0.5f) bodyRestitution else 0f
         val jn = -(1f + e) * vn / ims
@@ -964,6 +976,7 @@ class PhysicsWorld {
         val vn = vcx * nx + vcy * ny
         if (vn >= 0f) return
         if (-vn > impactMin && -vn > impactMax) impactMax = -vn
+        noteHit(i, -vn, nx, ny)
         val e = if (-vn > restThreshold) restitution else 0f
         val rn = rx * ny - ry * nx
         val jn = -(1f + e) * vn / (im + ii * rn * rn)
@@ -1007,6 +1020,7 @@ class PhysicsWorld {
         val vn = vx[i] * nx + vy[i] * ny
         if (vn >= 0f) return
         if (-vn > impactMin && -vn > impactMax) impactMax = -vn
+        noteHit(i, -vn, nx, ny)
         val e = if (-vn > restThreshold) restitution else 0f
         val jn = -(1f + e) * vn
         val tX = -ny

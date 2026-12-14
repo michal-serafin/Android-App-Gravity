@@ -267,7 +267,10 @@ class BasketView(ctx: Context, private val sim: Simulation, private val host: Ho
             val cy = w.y[i]
             paint.alpha = (255 * min(1f, k * 1.4f)).toInt()
             canvas.save()
-            canvas.translate(cx, cy + IconGeom.iconOffY(dispS, labelsOn) * k)
+            val icy = cy + IconGeom.iconOffY(dispS, labelsOn) * k
+            // squish: spłaszczenie / wydłużenie w osiach ekranu, wokół środka ikony
+            if (sim.squish.fill(i, cx, icy, squishM)) canvas.concat(squishM)
+            canvas.translate(cx, icy)
             if (rot) canvas.rotate(Math.toDegrees(w.ang[i].toDouble()).toFloat())
             if (w.grabbed[i]) canvas.scale(1.12f, 1.12f)
             rect.set(-s / 2f, -s / 2f, s / 2f, s / 2f)
@@ -284,6 +287,19 @@ class BasketView(ctx: Context, private val sim: Simulation, private val host: Ho
             }
         }
         paint.alpha = 255
+    }
+
+    private val squishM = android.graphics.Matrix()
+
+    // ---- dwa palce na jednej ikonie: rozciąganie (squish)
+    private var stretchBody = -1
+    private var stretchA = -1
+    private var stretchB = -1
+    private var stretchD0 = 0f
+
+    private fun pointerXY(e: MotionEvent, id: Int): FloatArray? {
+        val k = e.findPointerIndex(id)
+        return if (k < 0) null else floatArrayOf(e.getX(k), e.getY(k))
     }
 
     private fun iconRect(i: Int): Rect {
@@ -346,6 +362,19 @@ class BasketView(ctx: Context, private val sim: Simulation, private val host: Ho
                     grabs[e.getPointerId(idx)] = Grab(i, px - w.x[i], py - w.y[i], px, py, e.eventTime)
                     sim.wake()
                     if (grabs.size == 1) postDelayed(longPress, longMs) else removeCallbacks(longPress)
+                } else if (i >= 0 && w.grabbed[i] && stretchBody < 0 && sim.squish.canStretch()) {
+                    // drugi palec na tej samej ikonie: rozciąganie
+                    val first = grabs.entries.firstOrNull { it.value.body == i }
+                    if (first != null) {
+                        removeCallbacks(longPress)
+                        first.value.moved = true
+                        stretchBody = i
+                        stretchA = first.key
+                        stretchB = e.getPointerId(idx)
+                        val a = pointerXY(e, stretchA)
+                        stretchD0 = if (a != null) hypot(px - a[0], py - a[1]).coerceAtLeast(1f) else 1f
+                        sim.wake()
+                    }
                 } else if (e.actionMasked == MotionEvent.ACTION_DOWN) {
                     emptyDown = true
                     emptyX = px
@@ -353,6 +382,15 @@ class BasketView(ctx: Context, private val sim: Simulation, private val host: Ho
                 }
             }
             MotionEvent.ACTION_MOVE -> {
+                if (stretchBody >= 0) {
+                    val a = pointerXY(e, stretchA)
+                    val b = pointerXY(e, stretchB)
+                    if (a != null && b != null) {
+                        val dx = b[0] - a[0]; val dy = b[1] - a[1]
+                        sim.squish.stretch(stretchBody, dx, dy, hypot(dx, dy) / stretchD0)
+                        sim.wake()
+                    }
+                }
                 for (k in 0 until e.pointerCount) {
                     val g = grabs[e.getPointerId(k)] ?: continue
                     val px = e.getX(k)
@@ -376,6 +414,11 @@ class BasketView(ctx: Context, private val sim: Simulation, private val host: Ho
             }
             MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_UP -> {
                 val id = e.getPointerId(e.actionIndex)
+                if (stretchBody >= 0 && (id == stretchA || id == stretchB)) {
+                    sim.squish.release(stretchBody)
+                    stretchBody = -1
+                    sim.wake()
+                }
                 val g = grabs.remove(id)
                 if (g != null && g.body < w.n) {
                     w.grabbed[g.body] = false
@@ -402,6 +445,7 @@ class BasketView(ctx: Context, private val sim: Simulation, private val host: Ho
             }
             MotionEvent.ACTION_CANCEL -> {
                 removeCallbacks(longPress)
+                if (stretchBody >= 0) { sim.squish.release(stretchBody); stretchBody = -1 }
                 for (g in grabs.values) if (g.body < w.n) w.grabbed[g.body] = false
                 grabs.clear()
                 if (closing) host.onBasketCloseRelease(0f, 0f)

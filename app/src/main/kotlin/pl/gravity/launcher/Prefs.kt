@@ -43,6 +43,10 @@ class Prefs(ctx: Context) {
     var bounce: Float
         get() = f("bounce", 0.45f); set(v) = putF("bounce", v)
 
+    /** „squishiness”: 0 = sztywne ikony, 1 = galaretka (od 50% także rozciąganie dwoma palcami) */
+    var squish: Float
+        get() = f("squish", 0.5f); set(v) = putF("squish", v)
+
     var friction: Float
         get() = f("friction", 0.4f); set(v) = putF("friction", v)
 

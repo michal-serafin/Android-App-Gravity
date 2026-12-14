@@ -657,6 +657,8 @@ class MainActivity : Activity(), HomePage.Host, DockView.Host, Workspace.Listene
         drawerSim.world.rotation = false
         drawerSim.world.settleSpeed = 30f
         drawerSim.world.sleepEnabled = true
+        homeSim.squish.amount = prefs.squish
+        drawerSim.squish.amount = prefs.squish
         drawer.basket.setLook(prefs.iconSizeDp, prefs.labels, prefs.drawerScale)
         gravityBtn.visibility = if (prefs.showGravityButton) View.VISIBLE else View.GONE
         gravityBtn.isActivated = prefs.gravityMode
@@ -948,11 +950,11 @@ class MainActivity : Activity(), HomePage.Host, DockView.Host, Workspace.Listene
         val key = item?.appKey ?: model.dock.getOrNull(dockIndex) ?: return
         val app = appMap()[key] ?: return
         val removeLabel = if (item == null) tr("Remove from dock", "Usuń z doku") else tr("Remove from home screen", "Usuń z pulpitu")
-        dialog().setTitle(app.label).setIcon(app.icon).danger(1).setItems(arrayOf(tr("App info", "Informacje o aplikacji"), tr("Uninstall", "Odinstaluj"), removeLabel)) { _, w ->
+        // „Odinstaluj” tylko w szufladzie – na pulpicie łatwo go trafić przypadkiem
+        dialog().setTitle(app.label).setIcon(app.icon).setItems(arrayOf(tr("App info", "Informacje o aplikacji"), removeLabel)) { _, w ->
             when (w) {
                 0 -> AppActions.appInfo(this, app)
-                1 -> AppActions.uninstall(this, app)
-                2 -> {
+                1 -> {
                     if (item == null) model.dock.removeAt(dockIndex) else model.pages.forEach { it.remove(item) }
                     val cur = model.removeEmptyPages(workspace.currentPage)
                     model.save()
@@ -996,6 +998,9 @@ class MainActivity : Activity(), HomePage.Host, DockView.Host, Workspace.Listene
     override fun onItemLongPress(page: HomePage, item: HomeItem, view: View, rawX: Float, rawY: Float) {
         startDrag(item, -1, workspace.currentPage, view, rawX, rawY)
     }
+
+    /** tryb grawitacji: przytrzymanie ikony w miejscu – jej menu (bez przeciągania na siatkę) */
+    override fun onGravityItemLongPress(item: HomeItem) = showItemMenu(item, -1)
 
     override fun onDockLongPress(index: Int, view: IconView, rawX: Float, rawY: Float) {
         val mi = dockModelIndex(index)

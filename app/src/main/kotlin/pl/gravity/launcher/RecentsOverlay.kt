@@ -83,22 +83,26 @@ class RecentsOverlay(private val svc: GestureService) {
 
     private class Item(val pkg: String, val view: FrameLayout, val image: ImageView, var index: Int)
 
-    private fun computeMetrics() {
+    /** jedna karta: na środku ekranu i większa */
+    private var single = false
+
+    private fun computeMetrics(count: Int = 2) {
         val (w, h) = Compat.screenSize(wm)
         sw = w
         sh = h
         // proporcje zmierzone na ekranie ostatnich POCO
         side = 28f * d
         colGap = 27f * d
-        cardW = (sw - 2 * side - colGap) / 2f
+        single = count == 1
+        cardW = if (single) sw * 0.6f else (sw - 2 * side - colGap) / 2f
         cardH = cardW * sh / sw
         headerH = 44f * d
         rowPitch = headerH + cardH + 30f * d
         top0 = sh * 0.285f
     }
 
-    private fun xOf(i: Int) = side + (i % 2) * (cardW + colGap)
-    private fun yOf(i: Int) = top0 + (i / 2) * rowPitch
+    private fun xOf(i: Int) = if (single) (sw - cardW) / 2f else side + (i % 2) * (cardW + colGap)
+    private fun yOf(i: Int) = if (single) (sh - headerH - cardH) / 2f - 24f * d else top0 + (i / 2) * rowPitch
 
     // ------------------------------------------------------------------ otwieranie
 
@@ -116,7 +120,7 @@ class RecentsOverlay(private val svc: GestureService) {
     private var lastBlur = -1
 
     private fun buildWindow(pkgs: List<String>, from: String?, hero: Bitmap?): Boolean {
-        computeMetrics()
+        computeMetrics(pkgs.size)
         fromPkg = from
         fromDismissed = false
         closing = false
@@ -554,8 +558,46 @@ class RecentsOverlay(private val svc: GestureService) {
             }.start()
     }
 
+    /**
+     * Została jedna karta: przejdź na układ „jedna karta” (na środku, większa). Karta dostaje nowy rozmiar,
+     * a skala i przesunięcie startują z jej starego prostokąta – płynnie rośnie na środek.
+     */
+    private fun growToSingle(it: Item) {
+        val oldX = xOf(it.index)
+        val oldY = yOf(it.index)
+        val oldW = cardW
+        computeMetrics(1)
+        it.index = 0
+        it.view.layoutParams = itemLp(0)
+        (it.image.layoutParams as FrameLayout.LayoutParams).let { lp ->
+            lp.width = cardW.toInt(); lp.height = cardH.toInt(); lp.topMargin = headerH.toInt()
+            it.image.layoutParams = lp
+        }
+        if (it.image.scaleType == ImageView.ScaleType.FIT_CENTER) {
+            val pad = (cardW * 0.3f).toInt()
+            it.image.setPadding(pad, pad, pad, pad)
+        }
+        val k = oldW / cardW
+        it.view.pivotX = 0f
+        it.view.pivotY = 0f
+        it.view.scaleX = k
+        it.view.scaleY = k
+        it.view.translationX = oldX - xOf(0)
+        it.view.translationY = oldY - yOf(0)
+        it.view.animate().translationX(0f).translationY(0f).scaleX(1f).scaleY(1f).setStartDelay(0)
+            .setDuration(220).setInterpolator(ease)
+            // z powrotem środek jako punkt skalowania (wciśnięcie karty kurczy ją do środka)
+            .withEndAction { it.view.pivotX = it.view.width / 2f; it.view.pivotY = it.view.height / 2f }
+            .start()
+        content?.minimumHeight = contentHeight()
+    }
+
     /** po zamknięciu karty pozostałe płynnie zajmują nowe miejsca */
     private fun reflow() {
+        if (items.size == 1 && !single) {
+            growToSingle(items[0])
+            return
+        }
         for ((i, it) in items.withIndex()) {
             val ox = xOf(it.index)
             val oy = yOf(it.index)
