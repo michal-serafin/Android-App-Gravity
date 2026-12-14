@@ -222,6 +222,7 @@ class MainActivity : Activity(), HomePage.Host, DockView.Host, Workspace.Listene
 
     override fun onResume() {
         super.onResume()
+        homeVisible = true
         // wyjście z ostatnich otwartych z aplikacji: usługa gestów odsyła do tej aplikacji
         val redirected = GestureService.instance?.onHomeShown() == true
         if (GestureService.instance == null) {
@@ -239,6 +240,7 @@ class MainActivity : Activity(), HomePage.Host, DockView.Host, Workspace.Listene
     }
 
     override fun onPause() {
+        homeVisible = false
         resumedNow = false
         updateLive()
         super.onPause()
@@ -1398,6 +1400,11 @@ class MainActivity : Activity(), HomePage.Host, DockView.Host, Workspace.Listene
     }
 
     companion object {
+        /** pulpit Gravity jest na wierzchu (usługa gestów rozpoznaje po tym aplikacje bez własnej nazwy okna) */
+        @Volatile
+        var homeVisible = false
+            private set
+
         private const val TAG = "GravityMain"
         private const val DRAWER_BOUNCE = 0.1f
         private const val DRAWER_GRAVITY = 0.175f

@@ -112,14 +112,26 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
         }
         when {
             pkg == POCO -> {}
-            pkg == packageName && cls.endsWith(".MainActivity") -> if (!recentsSession()) lastApp = null
+            pkg == packageName && cls.endsWith(".MainActivity") -> {
+                genericCandidate = null
+                launchedPkg = null
+                if (!recentsSession()) lastApp = null
+            }
             // ustawienia i instrukcja Gravity to zwykła „aplikacja” w ostatnich (wcześniej: „brak ostatnich aplikacji”)
             pkg == packageName && OwnScreens.isOwnScreen(cls) -> {
                 lastOwnScreen = cls
                 foreground(pkg)
             }
             pkg == packageName || pkg == "com.android.systemui" || pkg in imePkgs -> {}
-            !cls.contains('.') || cls.startsWith("android.widget") || cls.startsWith("android.view") -> {}
+            // ogólna klasa okna (FrameLayout itp.) to zwykle wyskakujące okienko albo nakładka innej aplikacji – nie zmienia
+            // bieżącej aplikacji. Ale tak samo zgłasza się np. nowa Galeria HyperOS (bez nazwy ekranu, nawet bez „pełnego
+            // ekranu”) – zapamiętaj ją jako kandydata; zostanie bieżącą, jeśli przy geście pulpitu Gravity już nie widać
+            !cls.contains('.') || cls.startsWith("android.widget") || cls.startsWith("android.view") -> {
+                if (pkg !in imePkgs && packageManager.getLaunchIntentForPackage(pkg) != null) {
+                    // właśnie ją uruchomiliśmy z karty ostatnich – to na pewno ona, nie nakładka
+                    if (pkg == expectedPkg) { expectedPkg = null; foreground(pkg) } else genericCandidate = pkg
+                }
+            }
             else -> {
                 // klawiatura włączona już po starcie usługi nie może zostać „aplikacją”
                 if (pkg !in mru) refreshImes()
@@ -129,8 +141,37 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
         }
     }
 
+    /** ostatnia aplikacja zgłoszona tylko ogólnym oknem (np. Galeria HyperOS) – patrz [promoteCandidate] */
+    private var genericCandidate: String? = null
+    /** aplikacja uruchomiona przed chwilą z karty ostatnich */
+    private var expectedPkg: String? = null
+    /**
+     * Aplikacja ostatnio uruchomiona przez Gravity (ikona, szuflada, karta ostatnich). Niektóre aplikacje
+     * (np. Galeria HyperOS) w ogóle nie zgłaszają swojego okna – wtedy to jedyny pewny ślad, co jest na wierzchu.
+     */
+    private var launchedPkg: String? = null
+
+    /** wołane przy każdym uruchomieniu aplikacji z Gravity */
+    fun noteLaunch(pkg: String) {
+        launchedPkg = pkg
+    }
+
+    /**
+     * Pulpit Gravity zniknął, a żadna aplikacja nie zgłosiła się nazwą ekranu: na wierzchu jest ta, która
+     * ostatnio zgłosiła się ogólnym oknem. Nakładki nad pulpitem / nad znaną aplikacją niczego nie zmieniają,
+     * bo wtedy pulpit jest widoczny albo bieżąca aplikacja jest już znana.
+     */
+    private fun promoteCandidate() {
+        val c = genericCandidate ?: launchedPkg ?: return
+        if (lastApp == null && !MainActivity.homeVisible) {
+            foreground(c)
+        }
+    }
+
     /** [pkg] jest teraz na wierzchu */
     private fun foreground(pkg: String) {
+        if (pkg != genericCandidate) genericCandidate = null
+        if (pkg != launchedPkg) launchedPkg = null
         // zamykana aplikacja potrafi jeszcze zgłosić zmianę okna – nie dopisuj jej z powrotem
         if (closedAt[pkg]?.let { SystemClock.uptimeMillis() - it < CLOSED_GUARD_MS } == true) return
         // otwarta inaczej niż z ikony (powiadomienie, link) – przy następnym starcie z ikony nie czyść jej stanu
@@ -203,6 +244,7 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
 
     /** palec jedzie od dołu w górę: zawczasu wyłącz animacje, żeby system zdążył to przyjąć przed otwarciem ostatnich */
     internal fun prepareRecents() {
+        promoteCandidate()
         val p = Prefs(this)
         // ikony i nazwy kart wczytaj już teraz, zanim palec się zatrzyma
         if (p.ownRecents) recents.preload(recentList(lastApp))
@@ -433,6 +475,7 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
     }
 
     internal fun act(action: Int, v: View) {
+        promoteCandidate()
         if (!gravityIsHome()) {
             refresh()
             return
@@ -826,6 +869,7 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
     }
 
     internal fun trackStart() {
+        promoteCandidate()
         trackDown = true
         homeWaiting = false
         trackBmp = null
@@ -882,6 +926,8 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
             return
         }
         val i = packageManager.getLaunchIntentForPackage(pkg) ?: return
+        expectedPkg = pkg
+        launchedPkg = pkg
         i.setPackage(null)
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED or Intent.FLAG_ACTIVITY_NO_ANIMATION)
         i.putExtra(AppActions.XSPACE_SELECTED, true)

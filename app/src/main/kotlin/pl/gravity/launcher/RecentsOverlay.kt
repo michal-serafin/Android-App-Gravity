@@ -545,7 +545,7 @@ class RecentsOverlay(private val svc: GestureService) {
 
     private fun dismiss(it: Item, dir: Float) {
         if (it.pkg == fromPkg) fromDismissed = true
-        it.view.animate().translationX(dir * sw).alpha(0f).setDuration(200).setInterpolator(ease)
+        it.view.animate().translationX(dir * sw).alpha(0f).setDuration(120).setInterpolator(ease)
             .withEndAction {
                 content?.removeView(it.view)
                 items.remove(it)
@@ -563,8 +563,9 @@ class RecentsOverlay(private val svc: GestureService) {
             it.view.layoutParams = itemLp(i)
             it.view.translationX = ox - xOf(i)
             it.view.translationY = oy - yOf(i)
+            // pozostałe karty dojeżdżają na miejsce szybko (wcześniej 320 ms)
             it.view.animate().translationX(0f).translationY(0f).setStartDelay(0)
-                .setDuration(320).setInterpolator(ease).start()
+                .setDuration(135).setInterpolator(ease).start()
         }
         content?.minimumHeight = contentHeight()
         if (items.isEmpty()) {

@@ -54,6 +54,8 @@ object AppActions {
                 la.startMainActivity(app.component, app.user, screenRect, opts)
             }
             Prefs(activity).recordLaunch(app.key)
+            // usługa gestów: aplikacje, które nie zgłaszają okna (np. Galeria HyperOS), też trafią do ostatnich
+            GestureService.instance?.noteLaunch(app.component.packageName)
         } catch (t: Throwable) {
             Log.w(TAG, "nie można uruchomić ${app.component}", t)
             Toast.makeText(activity, activity.tr("Can't open: ${app.label}", "Nie można uruchomić: ${app.label}"), Toast.LENGTH_SHORT).show()
