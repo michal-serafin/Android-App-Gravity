@@ -536,10 +536,18 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
         cix /= K; ciy /= K; cjx /= K; cjy /= K
         var dx = cjx - cix; var dy = cjy - ciy
         val d = sqrt(dx * dx + dy * dy)
-        // tylko naprawdę splątane (dwie płaskie kałuże jedna na drugiej mają środki bliżej niż promień – to normalne)
-        val minD = 0.3f * (w.r[i] + w.r[j])
-        if (d >= minD) return
         if (d < 1e-3f) { dx = 0f; dy = 1f } else { dx /= d; dy /= d }
+        // próg z rzeczywistego kształtu: zasięg obu kropli wzdłuż linii środków (płaska kałuża na płaskiej kałuży
+        // ma mały zasięg w pionie – leżą blisko i to normalne; dwie okrągłe krople tak blisko są splątane)
+        var ei = 0f; var ej = 0f
+        for (k in 0 until K) {
+            val a = (px[bi + k] - cix) * dx + (py[bi + k] - ciy) * dy
+            if (a > ei) ei = a
+            val bb = -((px[bj + k] - cjx) * dx + (py[bj + k] - cjy) * dy)
+            if (bb > ej) ej = bb
+        }
+        val minD = CORE_SEP * (ei + ej)
+        if (d >= minD) return
         val wi = w.invM[i]; val wj = w.invM[j]
         val s = (minD - d) / (wi + wj).coerceAtLeast(1e-4f) * 0.5f
         for (k in 0 until K) {
@@ -636,6 +644,8 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
         const val K = Slime.K
         private const val SUB = 3
         private const val ITERS = 5
+        /** krople, których środki są bliżej niż ta część sumy ich zasięgów, są rozpychane całe */
+        private const val CORE_SEP = 0.7f
         /** waga dociśniętych punktów przy odzyskiwaniu pola w trakcie kroku */
         private const val PRESSED_W = 0.6f
         /** odwrotność masy punktu kropli wobec widżetu (× invM kropli); mniej = woda mocniej pcha widżet */
