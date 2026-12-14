@@ -156,6 +156,30 @@ class PhysicsWorld {
     private fun stable(i: Int) = supL[i] && supR[i]
     private var projecting = false
 
+    /**
+     * Ściśnięty stos (palec pcha ikony w sufit albo ikona leży przy ścianie naprzeciw grawitacji):
+     * zasada „niższe ciało jest podporą” blokowała wtedy całą kolumnę – ikony nie mogły rozjechać się na boki
+     * i wchodziły w siebie. W takich miejscach pary rozsuwamy symetrycznie.
+     */
+    var compressFix = true
+    private var pressed = BooleanArray(0)
+    private var anyGrab = false
+
+    private fun markPressed() {
+        if (pressed.size != n) pressed = BooleanArray(n)
+        anyGrab = false
+        for (i in 0 until n) if (grabbed[i]) { anyGrab = true; break }
+        val g = sqrt(gx * gx + gy * gy)
+        if (g < 1f) { pressed.fill(false); return }
+        val ux = gx / g
+        val uy = gy / g
+        for (i in 0 until n) {
+            // dotyka ściany po stronie „w górę” (naprzeciw grawitacji)
+            pressed[i] = (uy > 0.3f && y[i] - ey(i) <= top + 1.5f) || (uy < -0.3f && y[i] + ey(i) >= bottom - 1.5f) ||
+                (ux > 0.3f && x[i] - ex(i) <= left + 1.5f) || (ux < -0.3f && x[i] + ex(i) >= right - 1.5f)
+        }
+    }
+
     // wejścia (px/s²) – ustawiane co klatkę
     var gx = 0f
     var gy = 0f
@@ -328,6 +352,7 @@ class PhysicsWorld {
             countSleeping = true
             if (hardContacts && (hardEvery || s == sub - 1)) {
                 projecting = true
+                if (compressFix) markPressed()
                 repeat(hardPasses) {
                     clampFree()
                     solvePairsOrdered()
@@ -775,7 +800,10 @@ class PhysicsWorld {
             // twarde rozsunięcie: niższe ciało (dalej wzdłuż grawitacji) jest podporą
             var wi = imi
             var wj = imj
-            if (asymSupport && gx * gx + gy * gy > 1f) {
+            val squeezed = compressFix && (anyGrab || pressed[i] || pressed[j])
+            // ściśnięcie przechodzi w dół po stosie: sąsiad wciśnięty przez ściśnięte ciało też jest ściśnięty
+            if (compressFix && (pressed[i] || pressed[j]) && pen > 1f) { pressed[i] = true; pressed[j] = true }
+            if (asymSupport && !squeezed && gx * gx + gy * gy > 1f) {
                 val di = x[i] * gx + y[i] * gy
                 val dj = x[j] * gx + y[j] * gy
                 val g = sqrt(gx * gx + gy * gy)
