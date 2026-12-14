@@ -160,11 +160,6 @@ class Simulation(ctx: Context, private val sensors: SensorHub, private val name:
             grabbed = true
             break
         }
-        diagT += dt
-        if (diagT > 1f) {
-            diagT = 0f
-            android.util.Log.w("GravityDiag", "$name grabbed=$grabbed squish=${squish.busy} slime=${slime.busy}(r${slime.dRest} f${slime.dFlat} s${slime.dShape}) axis=${w.axisMoving} sensMove=${len(sensors.linear)}/${len(sensors.omega)}")
-        }
         if (grabbed || squish.busy || slime.busy || listener?.isSimBusy() == true) {
             checkTimer = 0f
             return false
@@ -185,15 +180,12 @@ class Simulation(ctx: Context, private val sensors: SensorHub, private val name:
         }
         resetSleepCheck()
         val calm = len(sensors.linear) < 0.8f && len(sensors.omega) < 0.4f
-        android.util.Log.w("GravityDiag", "$name check maxD=${maxD / density}dp maxAv=$maxAv calm=$calm")
         if (maxD < 2f * density && maxAv < 0.6f && calm) {
             w.stopAll()
             return true
         }
         return false
     }
-
-    private var diagT = 0f
 
     private fun len(v: FloatArray) = sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
 

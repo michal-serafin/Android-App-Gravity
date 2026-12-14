@@ -32,6 +32,8 @@ class Slime(private val world: PhysicsWorld, private val density: Float) {
     var amount = 0.5f
     /** woda: 0 = gęsty żel, 1 = prawie woda (rozlewa się szerzej, miększa, dłużej faluje) */
     var wateriness = 0.6f
+    /** skala efektów: suwak 0…1 → 0…1.6 (dawne 100% to ok. 62% suwaka) */
+    private val wt get() = wateriness * 1.6f
     var water = false
         set(v) {
             field = v
@@ -75,8 +77,6 @@ class Slime(private val world: PhysicsWorld, private val density: Float) {
         return c
     }
 
-    // diagnostyka: dlaczego nie zasypia
-    var dRest = 0; var dFlat = 0; var dShape = 0
 
     private fun ensure() {
         val c = world.n
@@ -88,7 +88,7 @@ class Slime(private val world: PhysicsWorld, private val density: Float) {
         seed = FloatArray(c * K)
         // nowy świat (np. zmiana pulpitu): krople startują już rozlane, bez ponownego „topnienia” od kuli
         rest = FloatArray(c) { 1f }
-        flat = FloatArray(c) { 0.22f + 0.6f * wateriness }
+        flat = FloatArray(c) { 0.22f + 0.6f * wt }
         flatT = flat.copyOf()
         lying = BooleanArray(c) { true }
         airT = FloatArray(c)
@@ -124,6 +124,13 @@ class Slime(private val world: PhysicsWorld, private val density: Float) {
         val ea = 1f + f                         // półoś w poprzek
         val eb = 1f / (1f + f)                  // półoś wzdłuż grawitacji
         val re = rest[i]
+        // lot: kształt łezki – ogon z tyłu (przeciwnie do ruchu), przód okrągły; długość ogona rośnie z prędkością
+        val vx = w.vx[i]; val vy = w.vy[i]
+        val sp = hypot(vx, vy)
+        val minSp = 320f * density
+        val tear = if (sp > minSp && re < 0.5f) min(1f, (sp - minSp) / (2600f * density)) * (0.35f + 0.25f * wt) * (1f - re * 2f) else 0f
+        val mx = if (sp > 1e-3f) vx / sp else 0f
+        val my = if (sp > 1e-3f) vy / sp else 0f
         var sum2 = 0f
         for (k in 0 until K) {
             val dx = COS[k]; val dy = SIN[k]
@@ -134,11 +141,16 @@ class Slime(private val world: PhysicsWorld, private val density: Float) {
             val fromDown = kotlin.math.acos(along.coerceIn(-1f, 1f))
             // leżąca kropla rozlewa się: jedna szeroka, płaska podstawa (plateau od dołu do ~65°, bez dołka
             // pośrodku – wcześniejsze dwa garby po bokach dawały dwa płaty), wyżej łagodne „ramiona”; góra bez wcięć
-            val wt = wateriness
             val base = exp(-(fromDown / 1.2f).let { val q = it * it; q * q })
             val arm = exp(-((fromDown - 1.75f) / 0.45f).let { it * it })
             r *= 1f + re * ((0.1f + 0.2f * wt) * base + (0.02f + 0.03f * wt) * arm)
             r *= 1f + seed[b + k] * (0.6f + 0.4f * re)
+            if (tear > 0f) {
+                val cm = dx * mx + dy * my               // 1 = przód (kierunek ruchu), -1 = tył
+                val back = max(0f, -cm)
+                // ostry ogon (wysoka potęga = wąski szpic) i lekko spłaszczony, szeroki przód
+                r *= 1f + tear * (1.6f * back * back * back * back + 0.25f * back) - tear * 0.12f * max(0f, cm) * max(0f, cm)
+            }
             tgt[b + k] = r
             sum2 += r * r
         }
@@ -264,13 +276,14 @@ class Slime(private val world: PhysicsWorld, private val density: Float) {
         val slow = 260f * density
         // zwykłe ikony: mały zakres; woda: pełny
         val amp = if (water) 1f else amount * 1.25f * 0.55f
-        val om = OMEGA * (if (water) 0.95f - 0.6f * wateriness else 1f - 0.2f * amount)
+        val om = OMEGA * (if (water) max(0.24f, 0.95f - 0.45f * wt) else 1f - 0.2f * amount)
         val kS = om * om
-        val cD = 2f * (if (water) DAMP * (1.25f - 0.6f * wateriness) else DAMP) * om
+        val cD = 2f * (if (water) DAMP * max(0.45f, 1.25f - 0.5f * wt) else DAMP) * om
+        // im bardziej wodniste, tym mniejszy rdzeń w fizyce – krople mocniej się zgniatają i zlewają w stosie
+        if (water) world.coreK = 0.84f - 0.1f * (wt - 1f).coerceIn(0f, 0.6f)
         val kL = kS * COUPLE
         val minHit = 140f * density
         var any = false
-        dRest = 0; dFlat = 0; dShape = 0
         val h = dt / 2f
         for (i in 0 until n) {
             if (w.isBox(i)) continue
@@ -279,7 +292,7 @@ class Slime(private val world: PhysicsWorld, private val density: Float) {
             if (water) {
                 val ly = isLying(i, dt, strong, slow)
                 rest[i] += ((if (ly) 1f else 0f) - rest[i]) * min(1f, 3.5f * dt)
-                val wf = 0.22f + 0.6f * wateriness      // spłaszczenie leżącej kropli
+                val wf = 0.22f + 0.6f * wt              // spłaszczenie leżącej kropli
                 val ft = if (w.grabbed[i]) 0.04f else 0.08f + (wf - 0.08f) * rest[i] * min(1f, g / (0.03f * gRef) + 0.3f)
                 flatT[i] = ft
                 flat[i] += (ft - flat[i]) * min(1f, (if (w.grabbed[i]) 9f else 2.8f) * dt)
@@ -351,7 +364,7 @@ class Slime(private val world: PhysicsWorld, private val density: Float) {
                 val j = b + k
                 mx = max(mx, m[j])
                 dev = max(dev, abs(m[j] - 1f))
-                if (abs(m[j] - tgt[j]) > 0.003f || abs(mv[j]) > 0.03f) { if (!moving) dShape++; moving = true }
+                if (abs(m[j] - tgt[j]) > 0.003f || abs(mv[j]) > 0.03f) moving = true
             }
             if (!moving) {
                 // dociągnij do kształtu i zatrzymaj (inaczej mikrodrgania trzymałyby symulację)
@@ -359,8 +372,8 @@ class Slime(private val world: PhysicsWorld, private val density: Float) {
             }
             // „leży” dociąga się do 0/1 i staje (bez tego wykładnicze dochodzenie trzymałoby symulację)
             if (rest[i] < 0.01f) rest[i] = 0f else if (rest[i] > 0.99f) rest[i] = 1f
-            if (water && flat[i] != flatT[i]) { moving = true; dFlat++ }
-            if (rest[i] != 0f && rest[i] != 1f) { moving = true; dRest++ }
+            if (water && flat[i] != flatT[i]) moving = true
+            if (rest[i] != 0f && rest[i] != 1f) moving = true
             maxM[i] = mx
             deformed[i] = dev > 0.004f
             if (moving) any = true
