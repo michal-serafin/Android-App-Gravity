@@ -140,7 +140,9 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
         val r = w.r[i]
         if (w.x[i].isNaN() || w.y[i].isNaN()) { w.x[i] = (w.left + w.right) / 2f; w.y[i] = (w.top + w.bottom) / 2f }
         val ux = w.gux; val uy = w.guy          // dół
-        val tx = -uy; val ty = ux               // bok
+        // bok tak, żeby (bok, dół) miał tę samą orientację co osie ekranu (x, y) – inaczej kropla startowała
+        // odwrócona („na lewą stronę”, ujemne pole): uznawana za zepsutą, co klatkę odbudowywana jako sztywna kula
+        val tx = uy; val ty = -ux
         val a = 1.25f
         for (k in 0 until K) {
             val c = COS[k]; val s = SIN[k]
@@ -153,7 +155,20 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
         }
         // pole koła z K punktów (wpisany wielokąt) – stałe niezależnie od kształtu startowego
         area0[i] = 0.5f * K * r * r * sin(2f * PI.toFloat() / K)
+        if (area(b) < 0f) reverse(b)
         writeBack(i)
+    }
+
+    /** odwróć kolejność punktów (orientacja obrysu) */
+    private fun reverse(b: Int) {
+        var lo = 1; var hi = K - 1
+        while (lo < hi) {
+            var t = px[b + lo]; px[b + lo] = px[b + hi]; px[b + hi] = t
+            t = py[b + lo]; py[b + lo] = py[b + hi]; py[b + hi] = t
+            t = vx[b + lo]; vx[b + lo] = vx[b + hi]; vx[b + hi] = t
+            t = vy[b + lo]; vy[b + lo] = vy[b + hi]; vy[b + hi] = t
+            lo++; hi--
+        }
     }
 
     private fun area(b: Int): Float {
