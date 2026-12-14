@@ -658,6 +658,7 @@ class MainActivity : Activity(), HomePage.Host, DockView.Host, Workspace.Listene
         drawerSim.world.settleSpeed = 30f
         drawerSim.world.sleepEnabled = true
         homeSim.squish.amount = prefs.squish
+        homeSim.squish.boxAmount = prefs.widgetSquish
         drawerSim.squish.amount = prefs.squish
         // ultra-żel tylko na pulpicie (szuflada ma gęstą stertę z twardymi granicami)
         homeSim.slime.amount = prefs.squish

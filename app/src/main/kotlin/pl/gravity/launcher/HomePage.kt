@@ -724,7 +724,7 @@ class HomePage(ctx: Context, private val host: Host) : ViewGroup(ctx), Simulatio
                         gravLongId = e.getPointerId(idx)
                         postDelayed(gravLongPress, longMs)
                     }
-                } else if (i >= 0 && stretchBody < 0 && s.squish.canStretch()) {
+                } else if (i >= 0 && stretchBody < 0 && s.squish.canStretch(w.isBox(i))) {
                     // drugi palec na tej samej ikonie: rozciąganie
                     val first = grabs.entries.firstOrNull { it.value.body == i }
                     if (first != null) {
@@ -783,10 +783,14 @@ class HomePage(ctx: Context, private val host: Host) : ViewGroup(ctx), Simulatio
                     if (!g.moved && e.eventTime - g.t < longMs) {
                         if (g.body < items.size && items[g.body].isWidget) tapWidget(itemViews[g.body], g.downX, g.downY, g.t)
                         else if (g.body < items.size) host.onItemTap(this, items[g.body], itemViews[g.body])
-                    } else if (g.moved && !w.pinned[g.body]) {
+                    } else if (g.moved) {
                         vt.computeCurrentVelocity(1000, maxFling)
-                        w.vx[g.body] = vt.getXVelocity(id) * w.invM[g.body].coerceAtMost(1f).coerceAtLeast(0.35f)
-                        w.vy[g.body] = vt.getYVelocity(id) * w.invM[g.body].coerceAtMost(1f).coerceAtLeast(0.35f)
+                        val k = w.invM[g.body].coerceAtMost(1f).coerceAtLeast(0.35f)
+                        if (w.pinned[g.body]) w.throwPinned(g.body, vt.getXVelocity(id) * k, vt.getYVelocity(id) * k)
+                        else {
+                            w.vx[g.body] = vt.getXVelocity(id) * k
+                            w.vy[g.body] = vt.getYVelocity(id) * k
+                        }
                     }
                     s.wake()
                 }

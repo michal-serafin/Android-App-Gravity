@@ -17,6 +17,10 @@ import kotlin.math.sqrt
 class Squish(private val world: PhysicsWorld, private val density: Float) {
 
     var amount = 0.5f
+    /** sprężystość widżetów (osobny suwak): 0 = sztywne, 1 = mocno żelowe */
+    var boxAmount = 0.55f
+
+    private fun amt(i: Int) = if (world.isBox(i)) boxAmount else amount
 
     private var s = FloatArray(0)      // odkształcenie wzdłuż osi: <0 spłaszczenie, >0 wydłużenie
     private var sv = FloatArray(0)     // jego prędkość
@@ -39,28 +43,35 @@ class Squish(private val world: PhysicsWorld, private val density: Float) {
         ensure()
         val w = world
         val n = w.n
-        if (amount <= 0.001f) {
+        if (amount <= 0.001f && boxAmount <= 0.001f) {
             if (busy) { s.fill(0f); sv.fill(0f) }
             busy = false
             for (i in 0 until n) w.hitV[i] = 0f
             return
         }
-        // siła: na 100% efekty o 25% mocniejsze niż pierwsza wersja (gain 1.25)
-        val g = gain()
-        // im więcej squish, tym miększa sprężyna: niższa częstotliwość i słabsze tłumienie (dłuższe drganie)
-        val om = OMEGA * (1f - 0.25f * amount)
-        val damp = DAMPING * (1f - 0.3f * amount)
-        val minHit = 140f * density * (1f - 0.5f * amount)
-        val k = om * om
-        val c = 2f * damp * om
         var any = false
         for (i in 0 until n) {
+            val am = amt(i)
+            if (am <= 0.001f) {
+                w.hitV[i] = 0f
+                if (s[i] != 0f || sv[i] != 0f) { s[i] = 0f; sv[i] = 0f }
+                held[i] = false
+                continue
+            }
+            // siła: na 100% efekty o 25% mocniejsze niż pierwsza wersja (gain 1.25)
+            val g = am * 1.25f
+            // im więcej squish, tym miększa sprężyna: niższa częstotliwość i słabsze tłumienie (dłuższe drganie)
+            val om = OMEGA * (1f - 0.25f * am)
+            val damp = DAMPING * (1f - 0.3f * am)
+            val minHit = 140f * density * (1f - 0.5f * am)
+            val k = om * om
+            val c = 2f * damp * om
             val hv = w.hitV[i]
             // uderzenia ikon liczy Slime (organiczna fala); tu tylko widżety – spłaszczenie całego prostokąta
             if (hv > minHit && !held[i] && w.isBox(i)) {
                 // siła uderzenia → docelowe spłaszczenie (max ~40% przy galarecie)
-                // widżety: słabiej (treść ma zostać czytelna)
-                val kick = min(1f, (hv - minHit) / (2600f * density)) * MAX_SQUASH * g * (if (w.isBox(i)) 0.55f else 1f)
+                // widżety mają własny suwak ([boxAmount]); 55% = dawne zachowanie przy 100% ikon
+                val kick = min(1f, (hv - minHit) / (2600f * density)) * MAX_SQUASH * g
                 if (kick > abs(s[i]) * 0.6f) {
                     val nl = hypot(w.hitNx[i], w.hitNy[i])
                     if (nl > 0.01f) { axX[i] = w.hitNx[i] / nl; axY[i] = w.hitNy[i] / nl }
@@ -80,7 +91,7 @@ class Squish(private val world: PhysicsWorld, private val density: Float) {
 
     // ---------------------------------------------------------------- rozciąganie palcami
 
-    fun canStretch() = amount >= STRETCH_MIN
+    fun canStretch(box: Boolean = false) = (if (box) boxAmount else amount) >= STRETCH_MIN
 
     /** siła efektów: 0…1.25 (100% suwaka = o 25% więcej niż pierwsza wersja) */
     private fun gain() = amount * 1.25f
@@ -94,7 +105,7 @@ class Squish(private val world: PhysicsWorld, private val density: Float) {
         held[i] = true
         axX[i] = ax / l; axY[i] = ay / l
         // im więcej squish, tym dalej da się rozciągnąć
-        val maxS = 0.25f + 0.7f * amount
+        val maxS = 0.25f + 0.7f * amt(i)
         s[i] = (factor - 1f).coerceIn(-0.5f, maxS)
         sv[i] = 0f
         busy = true
@@ -116,7 +127,7 @@ class Squish(private val world: PhysicsWorld, private val density: Float) {
      */
     fun fill(i: Int, cx: Float, cy: Float, m: Matrix): Boolean {
         val w = world
-        if (amount <= 0.001f || i >= s.size) return false
+        if (i >= s.size || amt(i) <= 0.001f) return false
         // 1) sprężyna uderzenia / rozciągania
         var a = 1f; var b = 0f; var cc = 0f; var d = 1f
         val si = s[i]

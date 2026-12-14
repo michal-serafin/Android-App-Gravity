@@ -87,9 +87,10 @@ class SettingsActivity : Activity() {
         seek(tr("Bounciness on home (between icons)", "Sprężystość na pulpicie (między ikonami)"), 0f, 0.95f, prefs.bodyBounce, ::pct) { prefs.bodyBounce = it }
         seek(tr("Friction", "Tarcie"), 0f, 1f, prefs.friction, ::pct) { prefs.friction = it }
         seek(tr("Squishiness (jelly icons)", "Squishiness (ikony jak żelki)"), 0f, 1f, prefs.squish, ::pct) { prefs.squish = it }
+        seek(tr("Squishiness (jelly widgets)", "Squishiness widżetów (żelowe widżety)"), 0f, 1f, prefs.widgetSquish, ::pct) { prefs.widgetSquish = it }
         hint(tr(
-            "Icons squash when they hit something and stretch in fast flight. From 50% you can also stretch an icon with two fingers. 0% = rigid.",
-            "Ikony spłaszczają się przy uderzeniu i wydłużają w szybkim locie. Od 50% można też rozciągnąć ikonę dwoma palcami. 0% = sztywne.",
+            "Icons and widgets squash when they hit something; icons also stretch in fast flight. From 50% you can stretch them with two fingers. 0% = rigid.",
+            "Ikony i widżety spłaszczają się przy uderzeniu, a ikony wydłużają się też w szybkim locie. Od 50% można je rozciągnąć dwoma palcami. 0% = sztywne.",
         ))
         switch(tr("Ultra-gel (icons flow like water)", "Ultra-żel (ikony płyną jak woda)"), prefs.ultraGel) { prefs.ultraGel = it }
         // TEST: suwak do strojenia ultra-żelu (do usunięcia po wyborze wartości)

@@ -296,6 +296,19 @@ class PhysicsWorld {
         tx[i] = px; ty[i] = py
     }
 
+    /**
+     * Rzut ciała trzymanego na gwoździu: punkt pod palcem dostaje prędkość palca (vfx, vfy), obrót zostaje.
+     * Bez tego zostawała prędkość z ostatniego podkroku – zwykle ~0, bo punkt już dogonił palec.
+     */
+    fun throwPinned(i: Int, vfx: Float, vfy: Float) {
+        val c = cos(ang[i]); val s = sin(ang[i])
+        val rx = pinLX[i] * c - pinLY[i] * s
+        val ry = pinLX[i] * s + pinLY[i] * c
+        val a = if (rot(i)) av[i] else 0f
+        vx[i] = vfx + a * ry
+        vy[i] = vfy - a * rx
+    }
+
     /** prędkość w punkcie gwoździa ma doprowadzić go do palca w tym podkroku (twarde więzy z obrotem) */
     private fun solvePins(h: Float) {
         for (i in 0 until n) {

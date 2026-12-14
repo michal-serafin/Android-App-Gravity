@@ -79,6 +79,10 @@ class Prefs(ctx: Context) {
     var squish: Float
         get() = f("squish", 0.5f); set(v) = putF("squish", v)
 
+    /** sprężystość widżetów: 55% = dotychczasowe zachowanie (od 50% także rozciąganie dwoma palcami) */
+    var widgetSquish: Float
+        get() = f("widget_squish", 0.55f); set(v) = putF("widget_squish", v)
+
     var friction: Float
         get() = f("friction", 0.4f); set(v) = putF("friction", v)
 
