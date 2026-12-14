@@ -43,6 +43,10 @@ class Prefs(ctx: Context) {
     var bounce: Float
         get() = f("bounce", 0.45f); set(v) = putF("bounce", v)
 
+    /** motyw kart ostatnich aplikacji: [RECENTS_GRID], [RECENTS_JELLY], [RECENTS_SPIRAL] */
+    var recentsStyle: Int
+        get() = sp.getInt("recents_style", RECENTS_GRID); set(v) = sp.edit().putInt("recents_style", v).apply()
+
     /** „squishiness”: 0 = sztywne ikony, 1 = galaretka (od 50% także rozciąganie dwoma palcami) */
     var squish: Float
         get() = f("squish", 0.5f); set(v) = putF("squish", v)
@@ -196,4 +200,10 @@ class Prefs(ctx: Context) {
 
     fun topApps(n: Int): List<String> =
         usageScores().entries.sortedByDescending { it.value }.take(n).map { it.key }
+
+    companion object {
+        const val RECENTS_GRID = 0
+        const val RECENTS_JELLY = 1
+        const val RECENTS_SPIRAL = 2
+    }
 }

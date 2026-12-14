@@ -145,6 +145,11 @@ class SettingsActivity : Activity() {
         }
         switch(tr("Gravity recent apps screen (instead of POCO)", "Ekran ostatnich aplikacji Gravity (zamiast POCO)"), prefs.ownRecents) { prefs.ownRecents = it }
         switch(tr("Instant recent apps (no window animations while open)", "Natychmiastowe ostatnie aplikacje (bez animacji okien, gdy są otwarte)"), prefs.instantRecents) { prefs.instantRecents = it }
+        choice(
+            tr("Recent apps cards", "Karty ostatnich aplikacji"),
+            arrayOf(tr("Grid (POCO)", "Siatka (POCO)"), tr("Jelly", "Żelki"), tr("Spiral staircase 3D", "Spiralne schody 3D")),
+            prefs.recentsStyle,
+        ) { prefs.recentsStyle = it }
         val on = GestureService.isOn(this)
         val hide = GestureService.canHideButtons(this)
         hint(tr(
@@ -269,6 +274,27 @@ class SettingsActivity : Activity() {
         val card = Glass.card(this)
         outer.addView(card)
         col = card
+    }
+
+    /** wiersz z wyborem jednej z opcji (szklane menu) */
+    private fun choice(label: String, options: Array<String>, value: Int, set: (Int) -> Unit) {
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val name = Glass.body(TextView(this)).apply { text = label; textSize = 15.5f }
+        val valueTv = Glass.body(TextView(this)).apply {
+            text = options.getOrElse(value) { options[0] }
+            textSize = 14.5f
+            setTextColor(Glass.ACCENT)
+        }
+        row.addView(name, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(valueTv)
+        row.setPadding(0, dp(14), 0, dp(14))
+        row.setOnClickListener {
+            GlassMenu(this).setTitle(label).setItems(options) { _, w ->
+                valueTv.text = options[w]
+                set(w)
+            }.show()
+        }
+        col.addView(row)
     }
 
     private fun hint(text: String) {

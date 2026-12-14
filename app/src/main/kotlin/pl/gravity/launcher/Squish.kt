@@ -44,27 +44,32 @@ class Squish(private val world: PhysicsWorld, private val density: Float) {
             for (i in 0 until n) w.hitV[i] = 0f
             return
         }
-        val minHit = 140f * density
-        val k = OMEGA * OMEGA
-        val c = 2f * DAMPING * OMEGA
+        // siła: dawne 100% to teraz ~67% – na 100% efekty o połowę mocniejsze (gain 1.5)
+        val g = gain()
+        // im więcej squish, tym miększa sprężyna: niższa częstotliwość i słabsze tłumienie (dłuższe drganie)
+        val om = OMEGA * (1f - 0.35f * amount)
+        val damp = DAMPING * (1f - 0.4f * amount)
+        val minHit = 140f * density * (1f - 0.5f * amount)
+        val k = om * om
+        val c = 2f * damp * om
         var any = false
         for (i in 0 until n) {
             val hv = w.hitV[i]
             if (hv > minHit && !held[i]) {
                 // siła uderzenia → docelowe spłaszczenie (max ~40% przy galarecie)
-                val kick = min(1f, (hv - minHit) / (2600f * density)) * MAX_SQUASH * amount
+                val kick = min(1f, (hv - minHit) / (2600f * density)) * MAX_SQUASH * g
                 if (kick > abs(s[i]) * 0.6f) {
                     val nl = hypot(w.hitNx[i], w.hitNy[i])
                     if (nl > 0.01f) { axX[i] = w.hitNx[i] / nl; axY[i] = w.hitNy[i] / nl }
                     if (s[i] > 0f) s[i] = 0f
-                    sv[i] = -kick * OMEGA * 1.6f
+                    sv[i] = -kick * om * 1.6f
                 }
             }
             w.hitV[i] = 0f
             if (held[i]) { any = true; continue }
             if (s[i] == 0f && sv[i] == 0f) continue
             sv[i] += (-k * s[i] - c * sv[i]) * dt
-            s[i] = (s[i] + sv[i] * dt).coerceIn(-0.45f, 0.8f)
+            s[i] = (s[i] + sv[i] * dt).coerceIn(-0.62f, 1.1f)
             if (abs(s[i]) < 0.003f && abs(sv[i]) < 0.05f) { s[i] = 0f; sv[i] = 0f } else any = true
         }
         busy = any
@@ -73,6 +78,9 @@ class Squish(private val world: PhysicsWorld, private val density: Float) {
     // ---------------------------------------------------------------- rozciąganie palcami
 
     fun canStretch() = amount >= STRETCH_MIN
+
+    /** siła efektów: 0…1.5 (100% suwaka = o połowę więcej niż pierwsza wersja) */
+    private fun gain() = amount * 1.5f
 
     /** dwa palce na ikonie [i]: oś = linia między palcami, [factor] = odległość / odległość na starcie */
     fun stretch(i: Int, ax: Float, ay: Float, factor: Float) {
@@ -83,8 +91,8 @@ class Squish(private val world: PhysicsWorld, private val density: Float) {
         held[i] = true
         axX[i] = ax / l; axY[i] = ay / l
         // im więcej squish, tym dalej da się rozciągnąć
-        val maxS = 0.25f + 0.55f * amount
-        s[i] = (factor - 1f).coerceIn(-0.4f, maxS)
+        val maxS = 0.25f + 0.85f * amount
+        s[i] = (factor - 1f).coerceIn(-0.5f, maxS)
         sv[i] = 0f
         busy = true
     }
@@ -122,7 +130,7 @@ class Squish(private val world: PhysicsWorld, private val density: Float) {
         val minSp = 700f * density
         val has2 = sp > minSp && !w.grabbed[i] && !w.asleep[i] && !held[i]
         if (has2) {
-            val st = min(MAX_STRETCH, (sp - minSp) / (7000f * density)) * amount
+            val st = min(MAX_STRETCH, (sp - minSp) / (7000f * density)) * gain()
             val p = 1f + st
             val q = 1f / p
             val ux = vx / sp; val uy = vy / sp
