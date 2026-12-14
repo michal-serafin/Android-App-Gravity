@@ -117,6 +117,8 @@ class PhysicsWorld {
     /** podparcie po lewej / prawej stronie linii grawitacji (stabilne leżenie = obie strony albo dno) */
     private var supL = BooleanArray(0)
     private var supR = BooleanArray(0)
+    /** coś leży pod ciałem (styk wzdłuż grawitacji) – sąsiad obok w poziomie się nie liczy */
+    private var supB = BooleanArray(0)
     private var gnx = 0f
     private var gny = 0f
     private var gFlat = true
@@ -145,15 +147,17 @@ class PhysicsWorld {
     /** (dx,dy) – kierunek od ciała do tego, co je podpiera */
     private fun noteSupport(i: Int, dx: Float, dy: Float) {
         if (!sleepEnabled) return
-        if (gFlat) { supL[i] = true; supR[i] = true; return }
+        if (gFlat) { supL[i] = true; supR[i] = true; supB[i] = true; return }
         val d = dx * gnx + dy * gny
         if (d < -0.1f) return            // podpora nad ciałem nie trzyma
+        if (d > 0.3f) supB[i] = true
         if (d > 0.92f) { supL[i] = true; supR[i] = true; return }   // dno / ikona dokładnie pod spodem
         val c = gnx * dy - gny * dx
         if (c > 0.05f) supR[i] = true else if (c < -0.05f) supL[i] = true
     }
 
-    private fun stable(i: Int) = supL[i] && supR[i]
+    /** stabilnie podparte: coś pod spodem i oparcie z obu stron (rząd wiszący pod sufitem się nie liczy) */
+    private fun stable(i: Int) = supL[i] && supR[i] && supB[i]
     private var projecting = false
 
     /**
@@ -210,6 +214,7 @@ class PhysicsWorld {
         asleep = BooleanArray(count)
         supL = BooleanArray(count)
         supR = BooleanArray(count)
+        supB = BooleanArray(count)
         still = FloatArray(count)
         sleepR = FloatArray(count)
     }
@@ -342,7 +347,7 @@ class PhysicsWorld {
             solvePins(h)
             integrate(h)
             contacts.fill(0)
-            if (sleepEnabled) { supL.fill(false); supR.fill(false) }
+            if (sleepEnabled) { supL.fill(false); supR.fill(false); supB.fill(false) }
             buildGrid()
             repeat(iters) { it2 ->
                 countSleeping = it2 == 0
@@ -531,7 +536,12 @@ class PhysicsWorld {
         val bounds = left != bL || top != bT || right != bR || bottom != bB
         // przechył NIE budzi całego stosu: śpiące ciała co krok sprawdzają podparcie względem obecnej grawitacji
         // i budzą się pojedynczo, gdy tracą równowagę (lawina od krawędzi, reszta stoi)
-        if (bounds || (wakeAccel > 0f && shake > wa2) || abs(omega[2]) > 0.25f) {
+        // duży obrót telefonu (ponad ~60° od chwili zaśnięcia stosu, np. do góry nogami): budzi wszystko –
+        // inaczej ikony uśpione przy „suficie” wisiały tam, podpierając się nawzajem o ściany
+        val g2 = gx * gx + gy * gy
+        val r2 = refGx * refGx + refGy * refGy
+        val turned = g2 > 1f && r2 > 1f && gx * refGx + gy * refGy < 0.5f * sqrt(g2 * r2)
+        if (bounds || turned || (wakeAccel > 0f && shake > wa2) || abs(omega[2]) > 0.25f) {
             wakeAll()
             refGx = gx; refGy = gy
             bL = left; bT = top; bR = right; bB = bottom
@@ -574,6 +584,8 @@ class PhysicsWorld {
         val s2 = settleSpeed * settleSpeed
         for (i in 0 until n) {
             if (grabbed[i] || contacts[i] < 2) continue
+            // tłumimy tylko ciała, które na czymś leżą – grupka odklejająca się od sufitu ma swobodnie spadać
+            if (sleepEnabled && !supB[i]) continue
             val v2 = vx[i] * vx[i] + vy[i] * vy[i]
             if (v2 < s2) {
                 vx[i] *= 0.3f; vy[i] *= 0.3f
