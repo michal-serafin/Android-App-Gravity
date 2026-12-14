@@ -29,6 +29,8 @@ class Simulation(ctx: Context, private val sensors: SensorHub, private val name:
     val squish: Squish
     /** organiczna galaretka ikon i tryb wody (kształt kropli w fizyce) */
     val slime: Slime
+    /** woda bez rdzenia (miękkie krople) */
+    val soft: SoftWater
     var listener: Listener? = null
     var onActiveChanged: ((Boolean) -> Unit)? = null
 
@@ -60,6 +62,8 @@ class Simulation(ctx: Context, private val sensors: SensorHub, private val name:
     init {
         squish = Squish(world, density)
         slime = Slime(world, density)
+        soft = SoftWater(world, density)
+        slime.soft = soft
         sensors.register(this)
     }
 
@@ -103,6 +107,7 @@ class Simulation(ctx: Context, private val sensors: SensorHub, private val name:
         feedInputs()
         world.impactMin = 320f * density
         world.step(dt)
+        soft.step(dt)
         if (world.impactMax > 0f) {
             // 0 przy progu, 1 przy mocnym rzucie
             Haptics.impact(appCtx, ((world.impactMax - world.impactMin) / (2200f * density)).coerceIn(0f, 1f))
@@ -183,10 +188,11 @@ class Simulation(ctx: Context, private val sensors: SensorHub, private val name:
         val calm = len(sensors.linear) < 0.8f && len(sensors.omega) < 0.4f
         if (maxD < 2f * density && maxAv < 0.6f && calm) {
             // kształty jeszcze drgają – daj im chwilę; jeśli ciała dalej stoją, dociągnij je i uśpij
-            if (slime.busy && ++calmWindows < 3) return false
+            if ((slime.busy || soft.busy) && ++calmWindows < 3) return false
             if (slime.busy) slime.settle()
             calmWindows = 0
             w.stopAll()
+            soft.stopAll()
             return true
         }
         calmWindows = 0

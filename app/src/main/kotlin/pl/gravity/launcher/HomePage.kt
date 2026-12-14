@@ -301,7 +301,12 @@ class HomePage(ctx: Context, private val host: Host) : ViewGroup(ctx), Simulatio
 
     // ================================================================== tryb grawitacji
 
+    /** woda bez rdzenia: kształty kropli tej strony (zapamiętane przy odłączeniu, oddawane przy powrocie) */
+    private var softShape: FloatArray? = null
+
     fun enterGravity(s: Simulation) {
+        // ponowne wejście na tej samej stronie: zachowaj kształty kropli
+        if (sim === s && softShape == null) softShape = s.soft.exportRel()
         frozen = null
         returnAnim?.cancel()
         returnAnim = null
@@ -329,6 +334,8 @@ class HomePage(ctx: Context, private val host: Host) : ViewGroup(ctx), Simulatio
         }
         w.computeMasses(refR)
         w.clampAll()
+        s.soft.pending = softShape?.takeIf { it.size == items.size * SoftWater.K * 2 }
+        softShape = null
         s.listener = this
         s.resetSleepCheck()
         s.wake()
@@ -339,6 +346,7 @@ class HomePage(ctx: Context, private val host: Host) : ViewGroup(ctx), Simulatio
         val s = sim ?: return
         // woda: strona zostaje z kroplami w takim kształcie, w jakim leżały (ikony widoków dalej ukryte)
         if (s.slime.water) frozen = s.slime.frozenCopy() else clearSquish()
+        softShape = s.soft.exportRel()
         if (s.listener === this) s.listener = null
         sim = null
         releaseAllGrabs(s)
@@ -364,6 +372,7 @@ class HomePage(ctx: Context, private val host: Host) : ViewGroup(ctx), Simulatio
             releaseAllGrabs(s)
         }
         frozen = null
+        softShape = null
         clearSquish()
         invalidate()   // bez warstwy wody
         if (!animate) {
@@ -453,8 +462,10 @@ class HomePage(ctx: Context, private val host: Host) : ViewGroup(ctx), Simulatio
      */
     private fun drawSkin(
         canvas: Canvas, sl: Slime, n: Int,
-        bx: (Int) -> Float, by: (Int) -> Float, br: (Int) -> Float, coreK: Float, reach: Float,
+        bx: (Int) -> Float, by: (Int) -> Float, br: (Int) -> Float, coreK: Float, reach: Float, cohesion: Float,
     ) {
+        // spójność masy 0% = osobne krople, bez wspólnej skóry
+        if (cohesion < 0.03f) return
         if (android.os.Build.VERSION.SDK_INT < 31 || !canvas.isHardwareAccelerated) return
         val node = skinNode ?: android.graphics.RenderNode("skin").also { nd ->
             val blur = 7f * density
@@ -506,7 +517,9 @@ class HomePage(ctx: Context, private val host: Host) : ViewGroup(ctx), Simulatio
             val v = itemViews[i] as? IconView ?: continue
             val x = bx(i); val y = by(i)
             sl.outline(i, x, y, br(i), skinPath)
-            skinM.setScale(1.05f, 1.05f, x, y)
+            // im większa spójność, tym dalej skóra wychodzi spod kropli i mocniej łączy sąsiadów
+            val sk = 1f + 0.1f * cohesion
+            skinM.setScale(sk, sk, x, y)
             skinPath.transform(skinM)
             skinPaint.color = gooColor(v)
             rc.drawPath(skinPath, skinPaint)
@@ -553,7 +566,7 @@ class HomePage(ctx: Context, private val host: Host) : ViewGroup(ctx), Simulatio
         fun bx(i: Int): Float { val v = itemViews[i]; return w?.x?.get(i) ?: (v.left + v.width / 2f + v.translationX) }
         fun by(i: Int): Float { val v = itemViews[i]; return w?.y?.get(i) ?: (v.top + v.height / 2f + v.translationY) }
         fun br(i: Int): Float = w?.r?.get(i) ?: (itemViews[i] as IconView).bodyRadius
-        drawSkin(canvas, sl, n, ::bx, ::by, ::br, w?.coreK ?: 0.74f, w?.cohesionReach ?: 0.95f)
+        drawSkin(canvas, sl, n, ::bx, ::by, ::br, w?.coreK ?: 0.74f, w?.cohesionReach ?: 0.95f, w?.cohesion ?: 0.5f)
         for (i in 0 until n) {
             val v = itemViews[i]
             if (v !is IconView) continue

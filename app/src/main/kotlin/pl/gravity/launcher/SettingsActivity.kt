@@ -93,6 +93,7 @@ class SettingsActivity : Activity() {
             "Ikony i widżety spłaszczają się przy uderzeniu, a ikony wydłużają się też w szybkim locie. Od 50% można je rozciągnąć dwoma palcami. 0% = sztywne.",
         ))
         switch(tr("Ultra-gel (icons flow like water)", "Ultra-żel (ikony płyną jak woda)"), prefs.ultraGel) { prefs.ultraGel = it }
+        switch(tr("Water without a core (soft drops)", "Woda bez rdzenia (miękkie krople)"), prefs.softWater) { prefs.softWater = it }
         // TEST: suwak do strojenia ultra-żelu (do usunięcia po wyborze wartości)
         seek(tr("Shape fluidity (test)", "Płynność kształtu (test)"), 0f, 1f, prefs.wateriness, ::pct) { prefs.wateriness = it }
         seek(tr("Mass cohesion (test)", "Spójność masy (test)"), 0f, 1f, prefs.cohesion, ::pct) { prefs.cohesion = it }

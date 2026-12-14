@@ -80,6 +80,10 @@ class PhysicsWorld {
 
     /** obrót ciała: w wodzie krople się nie kręcą, ale widżety tak */
     private fun rot(i: Int) = rotation && (!gel || isBox(i))
+
+    /** woda bez rdzenia: krople prowadzi [SoftWater] – świat ich nie integruje ani nie zderza (widżety tak) */
+    var softBodies = false
+    private fun ext(i: Int) = softBodies && !isBox(i)
     var maxSpeed = 15000f
     var restThreshold = 100f
     /** najmocniejsze uderzenie (px/s) od ostatniego odczytu – do wibracji */
@@ -434,7 +438,7 @@ class PhysicsWorld {
         }
         val h = dt / sub
         for (i in 0 until n) if (pinned[i] && !grabbed[i]) pinned[i] = false
-        for (i in 0 until n) if (grabbed[i] && !pinned[i]) {
+        for (i in 0 until n) if (grabbed[i] && !pinned[i] && !ext(i)) {
             vx[i] = ((tx[i] - x[i]) / dt).coerceIn(-maxSpeed, maxSpeed)
             vy[i] = ((ty[i] - y[i]) / dt).coerceIn(-maxSpeed, maxSpeed)
             av[i] *= 0.85f
@@ -444,7 +448,7 @@ class PhysicsWorld {
         val iters = if (n > 120) 6 else if (n > 50) 4 else 3
         repeat(sub) { s ->
             solvePins(h)
-            if (gel) { levelWater(h); cohesion(h) }
+            if (gel && !softBodies) { levelWater(h); cohesion(h) }
             integrate(h)
             if (terminalSpeed > 0f) airDrag(h)
             contacts.fill(0)
@@ -582,7 +586,7 @@ class PhysicsWorld {
         val g = sqrt(gx * gx + gy * gy).coerceAtLeast(1f)
         val c = g / (terminalSpeed * terminalSpeed)
         for (i in 0 until n) {
-            if (isBox(i) || grabbed[i]) continue
+            if (isBox(i) || grabbed[i] || ext(i)) continue
             val v = sqrt(vx[i] * vx[i] + vy[i] * vy[i])
             if (v < 1f) continue
             val k = 1f / (1f + c * v * h)          // stabilnie także przy szybkim rzucie
@@ -605,6 +609,7 @@ class PhysicsWorld {
         val minSpinDecel = 2.5f * h
         val maxS = maxSpeed
         for (i in 0 until n) {
+            if (ext(i)) continue
             if (sleepEnabled && asleep[i]) {
                 vx[i] = 0f; vy[i] = 0f; av[i] = 0f
                 continue
@@ -686,7 +691,7 @@ class PhysicsWorld {
         head.fill(-1, 0, cells)
         entCount = 0
         for (i in 0 until n) {
-            if (ghost[i]) continue
+            if (ghost[i] || ext(i)) continue
             val c0 = colOf(x[i] - ex(i)); val c1 = colOf(x[i] + ex(i))
             val r0 = rowOf(y[i] - ey(i)); val r1 = rowOf(y[i] + ey(i))
             for (rr in r0..r1) for (cc in c0..c1) {
@@ -1132,6 +1137,7 @@ class PhysicsWorld {
     private fun solveBounds() {
         val rc = cornerRadius
         for (i in 0 until n) {
+            if (ext(i)) continue
             if (grabbed[i]) {
                 // wiszący na palcu: bez wpychania środka w ekran (to szarpało i wyrywało go spod palca)
                 if (!pinned[i]) clampBody(i)

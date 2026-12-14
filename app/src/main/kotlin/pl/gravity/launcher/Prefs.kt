@@ -71,6 +71,10 @@ class Prefs(ctx: Context) {
     var ultraGel: Boolean
         get() = b("ultra_gel", false); set(v) = putB("ultra_gel", v)
 
+    /** ultra-żel: woda bez rdzenia (miękkie krople z punktów); wyłączone = dawne krople ze sztywnym rdzeniem */
+    var softWater: Boolean
+        get() = b("soft_water", true); set(v) = putB("soft_water", v)
+
     /** motyw kart ostatnich aplikacji: [RECENTS_GRID], [RECENTS_JELLY], [RECENTS_SPIRAL] */
     var recentsStyle: Int
         get() = sp.getInt("recents_style", RECENTS_GRID); set(v) = sp.edit().putInt("recents_style", v).apply()

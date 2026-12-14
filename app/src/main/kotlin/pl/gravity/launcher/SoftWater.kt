@@ -1,0 +1,554 @@
+package pl.gravity.launcher
+
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+/**
+ * Woda bez rdzenia: każda kropla (ikona) to miękkie ciało z [K] punktów na obwodzie – nic sztywnego w środku.
+ *
+ *  - pole powierzchni stałe (woda jest nieściśliwa) – twarde więzy,
+ *  - napięcie powierzchniowe: każda krawędź ściąga swoje końce ze stałą siłą → bez grawitacji kropla jest okrągła,
+ *    z grawitacją rozlewa się tym bardziej, im słabsze napięcie ([fluidity]),
+ *  - lepkość gasi drgania wewnątrz kropli,
+ *  - zderzenia punkt po punkcie: ściany, dokładny (obrócony) prostokąt widżetu i obrysy innych kropli.
+ *
+ * Kropla położona na rogu przewiesza się i spływa, wciska się w szczeliny, przy przechyle stos płynie.
+ * Świat ([PhysicsWorld]) dalej prowadzi widżety; krople prowadzi ta klasa i co klatkę oddaje światu ich środki
+ * i prędkości (dotyk, rysowanie, strony pulpitu działają bez zmian). Zmiany z zewnątrz (przesunięcie środka,
+ * rzut – nowa prędkość) są przenoszone na punkty.
+ *
+ * Metoda: dynamika pozycyjna (PBD) – stabilna przy dużych krokach, bez wybuchów.
+ */
+class SoftWater(private val w: PhysicsWorld, private val density: Float) {
+
+    /** włączone: ultra-żel + „woda bez rdzenia” */
+    var enabled = false
+        set(v) {
+            field = v
+            w.softBodies = v
+            if (!v) n = -1
+        }
+
+    /** płynność kształtu (suwak 0…1): mało = okrągła kropla, dużo = kałuża */
+    var fluidity = 0.12f
+
+    var busy = false
+        private set
+
+    private var n = -1
+    private var px = FloatArray(0); private var py = FloatArray(0)
+    private var qx = FloatArray(0); private var qy = FloatArray(0)
+    private var vx = FloatArray(0); private var vy = FloatArray(0)
+    private var area0 = FloatArray(0)
+    private var lastX = FloatArray(0); private var lastY = FloatArray(0)
+    private var lastVx = FloatArray(0); private var lastVy = FloatArray(0)
+    private var bx0 = FloatArray(0); private var by0 = FloatArray(0)
+    private var bx1 = FloatArray(0); private var by1 = FloatArray(0)
+    /** punkt dotyka ściany/widżetu w tym podkroku: normalna (do tarcia) */
+    private var cnx = FloatArray(0); private var cny = FloatArray(0)
+    private var touch = BooleanArray(0)
+
+    private fun soft(i: Int) = !w.isBox(i)
+
+    /** tablice świata, dla których liczone są punkty – nowe (allocate) = świat zbudowany od nowa */
+    private var worldX: FloatArray? = null
+
+    /** kształty do odtworzenia po zbudowaniu świata (np. powrót na pulpit): punkty względem środków, n*K*2 */
+    var pending: FloatArray? = null
+
+    private fun ensure() {
+        val c = w.n
+        // świat zbudowany od nowa (zmiana pulpitu, blokada ekranu…) – nawet przy tej samej liczbie elementów
+        // inne ciała mogą być na tych indeksach: punkty od nowa (inaczej kropla po widżecie była zapadnięta)
+        if (c == n && w.x === worldX) return
+        worldX = w.x
+        n = c
+        px = FloatArray(c * K); py = FloatArray(c * K)
+        qx = FloatArray(c * K); qy = FloatArray(c * K)
+        vx = FloatArray(c * K); vy = FloatArray(c * K)
+        cnx = FloatArray(c * K); cny = FloatArray(c * K)
+        touch = BooleanArray(c * K)
+        area0 = FloatArray(c)
+        lastX = FloatArray(c); lastY = FloatArray(c)
+        lastVx = FloatArray(c); lastVy = FloatArray(c)
+        bx0 = FloatArray(c); by0 = FloatArray(c); bx1 = FloatArray(c); by1 = FloatArray(c)
+        val pd = pending
+        pending = null
+        for (i in 0 until c) {
+            if (!soft(i)) continue
+            if (pd != null && pd.size == c * K * 2 && !pd[i * K * 2].isNaN()) restoreBody(i, pd)
+            else initBody(i)
+        }
+    }
+
+    private fun restoreBody(i: Int, pd: FloatArray) {
+        val b = i * K
+        for (k in 0 until K) {
+            px[b + k] = w.x[i] + pd[(b + k) * 2]
+            py[b + k] = w.y[i] + pd[(b + k) * 2 + 1]
+            vx[b + k] = 0f; vy[b + k] = 0f
+        }
+        area0[i] = 0.5f * K * w.r[i] * w.r[i] * sin(2f * PI.toFloat() / K)
+        if (!healthy(i)) initBody(i) else writeBack(i)
+    }
+
+    /** kształty kropli względem ich środków (do zapamiętania przy odłączeniu strony); null = brak */
+    fun exportRel(): FloatArray? {
+        if (!enabled || n != w.n || w.x !== worldX || n <= 0) return null
+        val out = FloatArray(n * K * 2) { Float.NaN }
+        for (i in 0 until n) {
+            if (!soft(i)) continue
+            val b = i * K
+            for (k in 0 until K) {
+                out[(b + k) * 2] = px[b + k] - w.x[i]
+                out[(b + k) * 2 + 1] = py[b + k] - w.y[i]
+            }
+        }
+        return out
+    }
+
+    /** kropla w porządku: skończone liczby i pole niezapadnięte */
+    private fun healthy(i: Int): Boolean {
+        val b = i * K
+        for (k in 0 until K) if (px[b + k].isNaN() || py[b + k].isNaN() || px[b + k].isInfinite() || py[b + k].isInfinite()) return false
+        val a = abs(area(b))
+        return a > area0[i] * 0.3f && a < area0[i] * 3f
+    }
+
+    /** nowa kropla: elipsa o polu koła ikony, lekko rozlana wzdłuż grawitacji (nie „topnieje” od kuli) */
+    private fun initBody(i: Int) {
+        val b = i * K
+        val r = w.r[i]
+        if (w.x[i].isNaN() || w.y[i].isNaN()) { w.x[i] = (w.left + w.right) / 2f; w.y[i] = (w.top + w.bottom) / 2f }
+        val ux = w.gux; val uy = w.guy          // dół
+        val tx = -uy; val ty = ux               // bok
+        val a = 1.25f
+        for (k in 0 until K) {
+            val c = COS[k]; val s = SIN[k]
+            // współrzędne w osiach (bok, dół)
+            val lt = c * r * a
+            val ld = s * r / a
+            px[b + k] = w.x[i] + tx * lt + ux * ld
+            py[b + k] = w.y[i] + ty * lt + uy * ld
+            vx[b + k] = w.vx[i]; vy[b + k] = w.vy[i]
+        }
+        // pole koła z K punktów (wpisany wielokąt) – stałe niezależnie od kształtu startowego
+        area0[i] = 0.5f * K * r * r * sin(2f * PI.toFloat() / K)
+        writeBack(i)
+    }
+
+    private fun area(b: Int): Float {
+        var s = 0f
+        for (k in 0 until K) {
+            val k1 = if (k == K - 1) 0 else k + 1
+            s += px[b + k] * py[b + k1] - px[b + k1] * py[b + k]
+        }
+        return 0.5f * s
+    }
+
+    /** środek i średnia prędkość → świat */
+    private fun writeBack(i: Int) {
+        val b = i * K
+        var sx = 0f; var sy = 0f; var svx = 0f; var svy = 0f
+        for (k in 0 until K) { sx += px[b + k]; sy += py[b + k]; svx += vx[b + k]; svy += vy[b + k] }
+        val cx = sx / K; val cy = sy / K
+        w.x[i] = cx; w.y[i] = cy
+        w.vx[i] = svx / K; w.vy[i] = svy / K
+        lastX[i] = cx; lastY[i] = cy
+        lastVx[i] = w.vx[i]; lastVy[i] = w.vy[i]
+    }
+
+    /** zmiany z zewnątrz (zmiana pulpitu, układanie, rzut, zatrzymanie) przenieś na punkty */
+    private fun syncFromWorld(i: Int) {
+        val b = i * K
+        val dx = w.x[i] - lastX[i]; val dy = w.y[i] - lastY[i]
+        if (abs(dx) > 0.01f || abs(dy) > 0.01f) {
+            for (k in 0 until K) { px[b + k] += dx; py[b + k] += dy }
+            lastX[i] = w.x[i]; lastY[i] = w.y[i]
+        }
+        val dvx = w.vx[i] - lastVx[i]; val dvy = w.vy[i] - lastVy[i]
+        if (abs(dvx) > 0.5f || abs(dvy) > 0.5f) {
+            for (k in 0 until K) { vx[b + k] += dvx; vy[b + k] += dvy }
+            lastVx[i] = w.vx[i]; lastVy[i] = w.vy[i]
+        }
+    }
+
+    fun stopAll() {
+        vx.fill(0f); vy.fill(0f)
+        for (i in 0 until min(n, w.n)) if (soft(i)) { lastVx[i] = 0f; lastVy[i] = 0f; w.vx[i] = 0f; w.vy[i] = 0f }
+        busy = false
+    }
+
+    fun step(dt: Float) {
+        if (!enabled || w.n == 0 || dt <= 0f) return
+        ensure()
+        for (i in 0 until n) if (soft(i)) syncFromWorld(i)
+        val sub = SUB
+        val h = dt / sub
+        lastH = h
+        val gRef = max(sqrt(w.gx * w.gx + w.gy * w.gy + w.gz * w.gz), 1f)
+        // napięcie: przy płynności 0 kropla prawie okrągła, przy ~12% rozlana w miękką kroplę, wyżej kałuża
+        val tension = gRef * (0.25f + 6f * exp(-11f * fluidity))
+        val visc = 7f
+        val maxV = w.maxSpeed
+        var anyFast = false
+        repeat(sub) {
+            // --- siły → prędkości, przewidywane położenia
+            val ax = w.gx + w.shakeX; val ay = w.gy + w.shakeY
+            for (i in 0 until n) {
+                if (!soft(i)) continue
+                val b = i * K
+                // napięcie powierzchniowe: stała siła wzdłuż każdej krawędzi
+                for (k in 0 until K) {
+                    val k1 = if (k == K - 1) 0 else k + 1
+                    val ex = px[b + k1] - px[b + k]; val ey = py[b + k1] - py[b + k]
+                    val l = sqrt(ex * ex + ey * ey)
+                    if (l < 1e-4f) continue
+                    val f = tension * h / l
+                    vx[b + k] += ex * f; vy[b + k] += ey * f
+                    vx[b + k1] -= ex * f; vy[b + k1] -= ey * f
+                }
+                var mvx = 0f; var mvy = 0f
+                for (k in 0 until K) { mvx += vx[b + k]; mvy += vy[b + k] }
+                mvx /= K; mvy /= K
+                // trzymana palcem: środek jedzie do palca, kształt dalej żyje
+                if (w.grabbed[i]) {
+                    var cx = 0f; var cy = 0f
+                    for (k in 0 until K) { cx += px[b + k]; cy += py[b + k] }
+                    cx /= K; cy /= K
+                    val tvx = ((w.tx[i] - cx) / (h * sub)).coerceIn(-maxV, maxV)
+                    val tvy = ((w.ty[i] - cy) / (h * sub)).coerceIn(-maxV, maxV)
+                    val dvx = tvx - mvx; val dvy = tvy - mvy
+                    for (k in 0 until K) { vx[b + k] += dvx; vy[b + k] += dvy }
+                    mvx = tvx; mvy = tvy
+                } else {
+                    for (k in 0 until K) { vx[b + k] += ax * h; vy[b + k] += ay * h }
+                    mvx += ax * h; mvy += ay * h
+                }
+                // lepkość: ruch względem średniej kropli wygasa
+                val keep = 1f / (1f + visc * h)
+                // opór powietrza (spokojna prędkość spadania)
+                val sp = sqrt(mvx * mvx + mvy * mvy)
+                val ts = w.terminalSpeed
+                val drag = if (ts > 0f && !w.grabbed[i]) 1f / (1f + gRef / (ts * ts) * sp * h) else 1f
+                for (k in 0 until K) {
+                    val j = b + k
+                    var nvx = (mvx + (vx[j] - mvx) * keep) * drag
+                    var nvy = (mvy + (vy[j] - mvy) * keep) * drag
+                    val s = sqrt(nvx * nvx + nvy * nvy)
+                    if (s > maxV) { nvx *= maxV / s; nvy *= maxV / s }
+                    vx[j] = nvx; vy[j] = nvy
+                    qx[j] = px[j]; qy[j] = py[j]
+                    px[j] += nvx * h; py[j] += nvy * h
+                    touch[j] = false
+                }
+            }
+            // --- więzy
+            repeat(ITERS) { it ->
+                for (i in 0 until n) if (soft(i)) { keepArea(i); spacing(i) }
+                bounds()
+                for (i in 0 until n) if (soft(i)) walls(i)
+                for (i in 0 until n) if (soft(i)) boxes(i, h)
+                if (it % 2 == 1 || it == ITERS - 1) dropsPairs()
+            }
+            // --- prędkości z przesunięć, tarcie przy styku
+            for (i in 0 until n) {
+                if (!soft(i)) continue
+                val b = i * K
+                for (k in 0 until K) {
+                    val j = b + k
+                    var nvx = (px[j] - qx[j]) / h
+                    var nvy = (py[j] - qy[j]) / h
+                    if (touch[j]) {
+                        val nx = cnx[j]; val ny = cny[j]
+                        val vn = nvx * nx + nvy * ny
+                        val tvx = nvx - vn * nx; val tvy = nvy - vn * ny
+                        val fr = 1f - FRICTION
+                        nvx = tvx * fr + max(vn, 0f) * nx
+                        nvy = tvy * fr + max(vn, 0f) * ny
+                    }
+                    vx[j] = nvx; vy[j] = nvy
+                    if (nvx * nvx + nvy * nvy > SLEEP_V * SLEEP_V * density * density) anyFast = true
+                }
+            }
+        }
+        for (i in 0 until n) if (soft(i)) {
+            // zabezpieczenie: zapadnięta albo zepsuta kropla wraca jako świeża (zamiast utknąć niewidoczna)
+            if (!healthy(i)) initBody(i) else writeBack(i)
+        }
+        var grab = false
+        for (i in 0 until n) if (soft(i) && w.grabbed[i]) grab = true
+        busy = anyFast || grab
+    }
+
+    /** pole stałe (twardo): przesunięcie punktów wzdłuż gradientu pola */
+    private fun keepArea(i: Int) {
+        val b = i * K
+        val a = area(b)
+        val c = a - area0[i]
+        if (abs(c) < 1e-3f) return
+        var g2 = 0f
+        for (k in 0 until K) {
+            val kp = if (k == 0) K - 1 else k - 1
+            val kn = if (k == K - 1) 0 else k + 1
+            val gx = 0.5f * (py[b + kn] - py[b + kp])
+            val gy = 0.5f * (px[b + kp] - px[b + kn])
+            g2 += gx * gx + gy * gy
+        }
+        if (g2 < 1e-6f) return
+        val l = -c / g2
+        // gradient liczony na bieżąco (Gauss-Seidel byłby niesymetryczny) – najpierw zbierz, potem przesuń
+        for (k in 0 until K) {
+            val kp = if (k == 0) K - 1 else k - 1
+            val kn = if (k == K - 1) 0 else k + 1
+            gxs[k] = 0.5f * (py[b + kn] - py[b + kp])
+            gys[k] = 0.5f * (px[b + kp] - px[b + kn])
+        }
+        for (k in 0 until K) { px[b + k] += l * gxs[k]; py[b + k] += l * gys[k] }
+    }
+
+    private val gxs = FloatArray(K)
+    private val gys = FloatArray(K)
+
+    /** punkty równo rozłożone na obwodzie + lekkie wygładzenie (bez zygzaków) */
+    private fun spacing(i: Int) {
+        val b = i * K
+        var per = 0f
+        for (k in 0 until K) {
+            val k1 = if (k == K - 1) 0 else k + 1
+            val ex = px[b + k1] - px[b + k]; val ey = py[b + k1] - py[b + k]
+            per += sqrt(ex * ex + ey * ey)
+        }
+        val L = per / K
+        for (k in 0 until K) {
+            val k1 = if (k == K - 1) 0 else k + 1
+            val ex = px[b + k1] - px[b + k]; val ey = py[b + k1] - py[b + k]
+            val l = sqrt(ex * ex + ey * ey)
+            if (l < 1e-4f) continue
+            val c = (l - L) / l * 0.5f * SPACING
+            px[b + k] += ex * c; py[b + k] += ey * c
+            px[b + k1] -= ex * c; py[b + k1] -= ey * c
+        }
+        // wygładzenie: wzdłuż obrysu (równe odstępy) + bardzo słabo w poprzek (tylko przeciw zygzakom –
+        // mocniej działałoby jak dodatkowe napięcie powierzchniowe i suwak płynności nic by nie zmieniał)
+        for (k in 0 until K) {
+            val kp = if (k == 0) K - 1 else k - 1
+            val kn = if (k == K - 1) 0 else k + 1
+            val lx = 0.5f * (px[b + kp] + px[b + kn]) - px[b + k]
+            val ly = 0.5f * (py[b + kp] + py[b + kn]) - py[b + k]
+            var ttx = px[b + kn] - px[b + kp]; var tty = py[b + kn] - py[b + kp]
+            val tl = sqrt(ttx * ttx + tty * tty)
+            if (tl > 1e-4f) { ttx /= tl; tty /= tl }
+            val along = lx * ttx + ly * tty
+            val nx = lx - along * ttx; val ny = ly - along * tty
+            gxs[k] = along * ttx * SMOOTH_T + nx * SMOOTH_N
+            gys[k] = along * tty * SMOOTH_T + ny * SMOOTH_N
+        }
+        for (k in 0 until K) { px[b + k] += gxs[k]; py[b + k] += gys[k] }
+    }
+
+    private fun bounds() {
+        for (i in 0 until n) {
+            if (!soft(i)) continue
+            val b = i * K
+            var x0 = Float.MAX_VALUE; var y0 = Float.MAX_VALUE; var x1 = -Float.MAX_VALUE; var y1 = -Float.MAX_VALUE
+            for (k in 0 until K) {
+                val x = px[b + k]; val y = py[b + k]
+                if (x < x0) x0 = x; if (x > x1) x1 = x
+                if (y < y0) y0 = y; if (y > y1) y1 = y
+            }
+            bx0[i] = x0; by0[i] = y0; bx1[i] = x1; by1[i] = y1
+        }
+    }
+
+    private fun contact(j: Int, nx: Float, ny: Float, vIn: Float) {
+        touch[j] = true; cnx[j] = nx; cny[j] = ny
+        if (vIn > w.impactMin && vIn > w.impactMax) w.impactMax = vIn
+    }
+
+    private fun walls(i: Int) {
+        val b = i * K
+        val l = w.left; val t = w.top; val r = w.right; val bo = w.bottom
+        val hInv = 1f / max(lastH, 1e-4f)
+        for (k in 0 until K) {
+            val j = b + k
+            if (px[j] < l) { contact(j, 1f, 0f, (qx[j] - px[j]) * hInv); px[j] = l }
+            else if (px[j] > r) { contact(j, -1f, 0f, (px[j] - qx[j]) * hInv); px[j] = r }
+            if (py[j] < t) { contact(j, 0f, 1f, (qy[j] - py[j]) * hInv); py[j] = t }
+            else if (py[j] > bo) { contact(j, 0f, -1f, (py[j] - qy[j]) * hInv); py[j] = bo }
+        }
+    }
+
+    private var lastH = 1f / 360f
+
+    /** punkt kropli w (obróconym) prostokącie widżetu: wypchnij przez najbliższy bok; widżet dostaje odrzut */
+    private fun boxes(i: Int, h: Float) {
+        lastH = h
+        val b = i * K
+        val wp = w.invM[i] * K
+        for (o in 0 until w.n) {
+            if (!w.isBox(o) || w.ghost[o]) continue
+            val ox = w.x[o]; val oy = w.y[o]
+            val hw = w.hw[o]; val hh = w.hh[o]
+            val ext = hw + hh
+            if (bx1[i] < ox - ext || bx0[i] > ox + ext || by1[i] < oy - ext || by0[i] > oy + ext) continue
+            val c = cos(w.ang[o]); val s = sin(w.ang[o])
+            val held = w.grabbed[o]
+            val wb = if (held) 0f else w.invM[o]
+            val wi = if (held || !w.rotation) 0f else w.invI[o]
+            for (k in 0 until K) {
+                val j = b + k
+                val dx = px[j] - ox; val dy = py[j] - oy
+                val lx = dx * c + dy * s
+                val ly = -dx * s + dy * c
+                val pxn = hw - abs(lx); val pyn = hh - abs(ly)
+                if (pxn <= 0f || pyn <= 0f) continue
+                val lnx: Float; val lny: Float; val pen: Float
+                if (pxn < pyn) { lnx = if (lx < 0f) -1f else 1f; lny = 0f; pen = pxn }
+                else { lnx = 0f; lny = if (ly < 0f) -1f else 1f; pen = pyn }
+                val nx = lnx * c - lny * s
+                val ny = lnx * s + lny * c
+                val rn = dx * ny - dy * nx
+                val wB = wb + wi * rn * rn
+                val sc = pen / (wp + wB)
+                val vIn = -((px[j] - qx[j]) * nx + (py[j] - qy[j]) * ny) / h
+                px[j] += nx * wp * sc; py[j] += ny * wp * sc
+                contact(j, nx, ny, vIn)
+                if (wB > 0f) {
+                    val mx = -nx * wb * sc; val my = -ny * wb * sc
+                    val da = -wi * rn * sc
+                    w.x[o] += mx; w.y[o] += my; w.ang[o] += da
+                    w.vx[o] += mx / h; w.vy[o] += my / h; w.av[o] += da / h
+                }
+            }
+        }
+    }
+
+    /** krople między sobą: punkt jednej w obrysie drugiej → na najbliższą krawędź, krawędź oddaje */
+    private fun dropsPairs() {
+        for (i in 0 until n) {
+            if (!soft(i)) continue
+            for (j in i + 1 until n) {
+                if (!soft(j)) continue
+                if (bx1[i] < bx0[j] || bx0[i] > bx1[j] || by1[i] < by0[j] || by0[i] > by1[j]) continue
+                separateCores(i, j)
+                pointsInto(i, j)
+                pointsInto(j, i)
+            }
+        }
+    }
+
+    /** splątane krople (środki bardzo blisko – np. po zbudowaniu świata): rozepchnij całe krople od środków */
+    private fun separateCores(i: Int, j: Int) {
+        val bi = i * K; val bj = j * K
+        var cix = 0f; var ciy = 0f; var cjx = 0f; var cjy = 0f
+        for (k in 0 until K) { cix += px[bi + k]; ciy += py[bi + k]; cjx += px[bj + k]; cjy += py[bj + k] }
+        cix /= K; ciy /= K; cjx /= K; cjy /= K
+        var dx = cjx - cix; var dy = cjy - ciy
+        val d = sqrt(dx * dx + dy * dy)
+        val minD = 0.5f * (w.r[i] + w.r[j])
+        if (d >= minD) return
+        if (d < 1e-3f) { dx = 0f; dy = 1f } else { dx /= d; dy /= d }
+        val wi = w.invM[i]; val wj = w.invM[j]
+        val s = (minD - d) / (wi + wj).coerceAtLeast(1e-4f) * 0.5f
+        for (k in 0 until K) {
+            px[bi + k] -= dx * s * wi; py[bi + k] -= dy * s * wi
+            px[bj + k] += dx * s * wj; py[bj + k] += dy * s * wj
+        }
+    }
+
+    private fun pointsInto(a: Int, o: Int) {
+        val ba = a * K; val bo = o * K
+        val wa = w.invM[a] * K
+        val wo = w.invM[o] * K
+        val x0 = bx0[o]; val y0 = by0[o]; val x1 = bx1[o]; val y1 = by1[o]
+        for (k in 0 until K) {
+            val j = ba + k
+            val x = px[j]; val y = py[j]
+            if (x < x0 || x > x1 || y < y0 || y > y1) continue
+            // w wielokącie? (promień w prawo)
+            var inside = false
+            var e0 = K - 1
+            for (e in 0 until K) {
+                val ax = px[bo + e0]; val ay = py[bo + e0]
+                val cx = px[bo + e]; val cy = py[bo + e]
+                if ((ay > y) != (cy > y) && x < (cx - ax) * (y - ay) / (cy - ay) + ax) inside = !inside
+                e0 = e
+            }
+            if (!inside) continue
+            // najbliższa krawędź
+            var best = Float.MAX_VALUE
+            var bt = 0f; var be = 0
+            var qx0 = 0f; var qy0 = 0f
+            e0 = K - 1
+            for (e in 0 until K) {
+                val ax = px[bo + e0]; val ay = py[bo + e0]
+                val ex = px[bo + e] - ax; val ey = py[bo + e] - ay
+                val l2 = ex * ex + ey * ey
+                val t = if (l2 < 1e-6f) 0f else (((x - ax) * ex + (y - ay) * ey) / l2).coerceIn(0f, 1f)
+                val cx = ax + ex * t; val cy = ay + ey * t
+                val d2 = (cx - x) * (cx - x) + (cy - y) * (cy - y)
+                if (d2 < best) { best = d2; bt = t; be = e0; qx0 = cx; qy0 = cy }
+                e0 = e
+            }
+            val dx = qx0 - x; val dy = qy0 - y
+            val e1 = if (be == K - 1) 0 else be + 1
+            val u0 = 1f - bt; val u1 = bt
+            val s = 1f / (wa + wo * (u0 * u0 + u1 * u1))
+            px[j] += dx * wa * s; py[j] += dy * wa * s
+            px[bo + be] -= dx * wo * u0 * s; py[bo + be] -= dy * wo * u0 * s
+            px[bo + e1] -= dx * wo * u1 * s; py[bo + e1] -= dy * wo * u1 * s
+        }
+    }
+
+    /**
+     * Obrys dla rysowania: promień w [K] stałych kierunkach od środka (jak w [Slime]), w promieniach ikony.
+     * Promień = najdalsze przecięcie z obrysem w tym kierunku.
+     */
+    fun radial(i: Int, out: FloatArray, off: Int): Float {
+        if (i >= n || i >= w.n || !soft(i)) { for (k in 0 until K) out[off + k] = 1f; return 1f }
+        val b = i * K
+        val cx = w.x[i]; val cy = w.y[i]
+        val r = w.r[i].coerceAtLeast(1f)
+        var mx = 0f
+        for (k in 0 until K) {
+            val dx = COS[k]; val dy = SIN[k]
+            var tBest = -1f
+            var e0 = K - 1
+            for (e in 0 until K) {
+                val ax = px[b + e0] - cx; val ay = py[b + e0] - cy
+                val ex = px[b + e] - px[b + e0]; val ey = py[b + e] - py[b + e0]
+                val den = dx * ey - dy * ex
+                if (abs(den) > 1e-6f) {
+                    val t = (ax * ey - ay * ex) / den
+                    val u = (ax * dy - ay * dx) / den
+                    if (t > 0f && u >= 0f && u <= 1f && t > tBest) tBest = t
+                }
+                e0 = e
+            }
+            val m = if (tBest > 0f) tBest / r else 1f
+            out[off + k] = m
+            if (m > mx) mx = m
+        }
+        return mx
+    }
+
+    companion object {
+        const val K = Slime.K
+        private const val SUB = 3
+        private const val ITERS = 4
+        private const val SPACING = 0.3f
+        private const val SMOOTH_T = 0.05f
+        private const val SMOOTH_N = 0.004f
+        private const val FRICTION = 0.06f
+        private const val SLEEP_V = 14f
+        private val COS = FloatArray(K) { cos(it * 2f * PI.toFloat() / K) }
+        private val SIN = FloatArray(K) { sin(it * 2f * PI.toFloat() / K) }
+    }
+}

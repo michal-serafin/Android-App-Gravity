@@ -142,7 +142,7 @@ class Squish(private val world: PhysicsWorld, private val density: Float) {
         val vx = w.vx[i]; val vy = w.vy[i]
         val sp = sqrt(vx * vx + vy * vy)
         val minSp = 700f * density
-        val has2 = !w.isBox(i) && sp > minSp && !w.grabbed[i] && !w.asleep[i] && !held[i]
+        val has2 = !w.isBox(i) && !w.softBodies && sp > minSp && !w.grabbed[i] && !w.asleep[i] && !held[i]
         if (has2) {
             val st = min(MAX_STRETCH, (sp - minSp) / (7000f * density)) * gain()
             val p = 1f + st

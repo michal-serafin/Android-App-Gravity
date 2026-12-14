@@ -667,6 +667,8 @@ class MainActivity : Activity(), HomePage.Host, DockView.Host, Workspace.Listene
         if (!prefs.ultraGel) for (p in workspace.pages) p.clearWater()
         homeSim.slime.wateriness = prefs.wateriness
         homeSim.world.cohesion = prefs.cohesion
+        homeSim.soft.fluidity = prefs.wateriness
+        homeSim.soft.enabled = prefs.ultraGel && prefs.softWater
         if (prefs.ultraGel) {
             // woda: krople się nie odbijają, prawie bez tarcia spływają po sobie i rozlewają warstwami, nie obracają się
             homeSim.world.restitution = 0f

@@ -71,6 +71,9 @@ class Slime(private val world: PhysicsWorld, private val density: Float) {
 
     val active get() = water || amount > 0.001f
 
+    /** woda bez rdzenia: kształt kropli liczy [SoftWater], tu tylko obrys do rysowania */
+    var soft: SoftWater? = null
+
     /** ciała już stoją: dociągnij kształty do celu i zatrzymaj (żeby mikrodrgania nie trzymały symulacji) */
     fun settle() {
         val nb = min(world.n, rest.size)
@@ -314,6 +317,18 @@ class Slime(private val world: PhysicsWorld, private val density: Float) {
         val w = world
         if (!active) {
             if (busy) { m.fill(1f); mv.fill(0f); deformed.fill(false); maxM.fill(1f); busy = false }
+            return
+        }
+        val sw = soft
+        if (water && sw != null && sw.enabled) {
+            for (i in 0 until min(n, w.n)) {
+                val mx = sw.radial(i, m, i * K)
+                maxM[i] = mx
+                deformed[i] = true
+                for (k in 0 until K) mv[i * K + k] = 0f
+            }
+            busy = false
+            fresh = false
             return
         }
         val g = hypot(w.gx, w.gy)
