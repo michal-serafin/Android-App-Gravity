@@ -184,23 +184,15 @@ class SettingsActivity : Activity() {
         return packageManager.resolveActivity(i, 0)?.activityInfo?.packageName == packageName
     }
 
-    private fun hasUsageAccess(): Boolean {
-        val ops = getSystemService(android.app.AppOpsManager::class.java) ?: return false
-        @Suppress("DEPRECATION")
-        val mode = ops.checkOpNoThrow(android.app.AppOpsManager.OPSTR_GET_USAGE_STATS, android.os.Process.myUid(), packageName)
-        return mode == android.app.AppOpsManager.MODE_ALLOWED
-    }
-
     /** lista kroków konfiguracji z aktualnym stanem; znika, gdy wszystko gotowe */
     private fun buildSetup() {
         setupBox.removeAllViews()
         val home = isDefaultHome()
         val gestures = GestureService.isOn(this)
-        val usage = hasUsageAccess()
         val buttons = GestureService.canHideButtons(this)
         // gesty Gravity (usługa ułatwień dostępu) są opcjonalne i proponowane tylko tam, gdzie telefon wymusza 3 przyciski
         val offerGestures = GestureService.needsOwnGestures(this) && !prefs.gesturesSkipped
-        val gesturesDone = gestures && usage && buttons
+        val gesturesDone = gestures && buttons
         if (home && (!offerGestures || gesturesDone)) return
         val main = col
         val mainOuter = outer
@@ -230,12 +222,6 @@ class SettingsActivity : Activity() {
             ))
             step(gestures, tr("Turn on gestures (Accessibility → Gravity gestures)", "Włącz gesty (Ułatwienia dostępu → Gravity – gesty)")) {
                 runCatching { startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-            }
-            step(usage, tr("Allow usage access (recent apps list)", "Zezwól na dostęp do użycia (lista ostatnich aplikacji)")) {
-                runCatching {
-                    startActivity(Intent(android.provider.Settings.ACTION_USAGE_ACCESS_SETTINGS)
-                        .setData(android.net.Uri.parse("package:$packageName")))
-                }.onFailure { runCatching { startActivity(Intent(android.provider.Settings.ACTION_USAGE_ACCESS_SETTINGS)) } }
             }
             if (!buttons) {
                 val cmd = "adb shell pm grant $packageName android.permission.WRITE_SECURE_SETTINGS"

@@ -109,11 +109,6 @@ class Prefs(ctx: Context) {
         get() = sp.getBoolean("fsg_owned", false)
         set(v) = sp.edit().putBoolean("fsg_owned", v).apply()
 
-    /** kiedy ostatnio użyto „wyczyść wszystko” w ostatnich (sam czas, bez nazw aplikacji) */
-    var recentsClearedAt: Long
-        get() = sp.getLong("recents_cleared_at", 0L)
-        set(v) = sp.edit().putLong("recents_cleared_at", v).apply()
-
     var recentsMru: String
         get() = sp.getString("recents_mru", "") ?: ""
         set(v) = sp.edit().putString("recents_mru", v).apply()

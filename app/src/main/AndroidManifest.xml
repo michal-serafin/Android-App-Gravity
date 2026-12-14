@@ -10,7 +10,6 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- własny ekran ostatnich: zamykanie aplikacji w tle i historia użycia (zgoda nadawana ręcznie / adb) -->
     <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES" />
-    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions" />
     <!-- odinstalowywanie z menu ikony -->
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
     <!-- przesunięcie w dół na pulpicie otwiera powiadomienia (jak w HyperOS) -->
