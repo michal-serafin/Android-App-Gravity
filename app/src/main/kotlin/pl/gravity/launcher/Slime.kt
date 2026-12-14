@@ -265,8 +265,15 @@ class Slime(private val world: PhysicsWorld, private val density: Float) {
         // widżet) – widoczny styk = styk w fizyce, bez szpar; przy plusku także do powierzchni nieco dalej
         val reach = world.coreK + 0.3f + 0.4f * splat[i]
         for (k in 0 until K) if (lim[k] < reach) tgt[b + k] = lim[k]
-        // przycięcie + wyrównanie powierzchni na wolnych bokach (nadmiar – chudną, brak – wydymają się)
-        repeat(4) {
+        for (k in 0 until K) if (tgt[b + k] > lim[k]) tgt[b + k] = lim[k]
+        // zaokrąglone narożniki między ściankami: zgniecione balony z wodą, nie płytki
+        repeat(3) {
+            for (k in 0 until K) sm[k] = 0.5f * tgt[b + k] + 0.25f * (tgt[b + (k + K - 1) % K] + tgt[b + (k + 1) % K])
+            for (k in 0 until K) tgt[b + k] = min(sm[k], lim[k])
+        }
+        // woda jest nieściśliwa: pole kropli zostaje stałe – ściśnięta przelewa się w wolne strony
+        // (nadmiar – chudnie, brak – wydyma się tam, gdzie jest miejsce)
+        repeat(6) {
             var all = 0f
             var free = 0f
             for (k in 0 until K) {
@@ -277,15 +284,10 @@ class Slime(private val world: PhysicsWorld, private val density: Float) {
             }
             val need = K.toFloat() - all
             if (abs(need) <= 0.002f * K || free < 1e-3f) return@repeat
-            val s = sqrt(max(0.3f, (free + need) / free)).coerceIn(0.75f, 1.35f)
-            for (k in 0 until K) if (tgt[b + k] < lim[k] * 0.999f) tgt[b + k] *= s
+            val s = sqrt(max(0.3f, (free + need) / free)).coerceIn(0.7f, 1.5f)
+            for (k in 0 until K) if (tgt[b + k] < lim[k] * 0.999f) tgt[b + k] = min(tgt[b + k] * s, MAX_SPREAD)
         }
         for (k in 0 until K) if (tgt[b + k] > lim[k]) tgt[b + k] = lim[k]
-        // zaokrąglone narożniki między ściankami: zgniecione balony z wodą, nie płytki
-        repeat(3) {
-            for (k in 0 until K) sm[k] = 0.5f * tgt[b + k] + 0.25f * (tgt[b + (k + K - 1) % K] + tgt[b + (k + 1) % K])
-            for (k in 0 until K) tgt[b + k] = min(sm[k], lim[k])
-        }
         convex(tgt, null, b)
     }
 
@@ -325,7 +327,9 @@ class Slime(private val world: PhysicsWorld, private val density: Float) {
         val cD = 2f * (if (water) DAMP * (max(0.45f, 1.25f - 0.5f * wt) - 0.08f * wx) else DAMP) * om
         // im bardziej wodniste, tym mniejszy rdzeń w fizyce – krople mocniej się zgniatają i zlewają w stosie
         // mniejszy rdzeń: krople mocniej się zgniatają, stos jest niższy i bardziej płynny
-        if (water) world.coreK = 0.95f + (0.68f - 0.08f * (wt - 1f).coerceIn(0f, 0.6f) - 0.03f * wx - 0.95f) * keep
+        // rdzeń prawie pełny: w gęstym stosie komórka kropli ma ~93% jej pola (resztę dopełnia przelewanie się) –
+        // przy mniejszym kropla w ścisku traciła połowę pola i wyglądała na zgniecioną
+        if (water) world.coreK = 0.95f + (0.91f - 0.02f * wx - 0.95f) * keep
         val kL = kS * COUPLE
         val minHit = 140f * density
         var any = false
@@ -589,6 +593,8 @@ class Slime(private val world: PhysicsWorld, private val density: Float) {
         private val OMEGA = (2 * PI * 4.2).toFloat()
         private const val DAMP = 0.16f
         private const val COUPLE = 0.55f
+        /** najdalej, dokąd przelewa się ściśnięta kropla (promienie) */
+        private const val MAX_SPREAD = 2.4f
         private const val MAX_KICK = 0.5f
     }
 }
