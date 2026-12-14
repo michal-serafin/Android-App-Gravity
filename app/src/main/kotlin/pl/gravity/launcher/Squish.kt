@@ -43,44 +43,31 @@ class Squish(private val world: PhysicsWorld, private val density: Float) {
         }
     private var gelBusy = false
 
+    /** woda: płynne „leży / nie leży” (bez skoków, które rozkołysałyby stos) */
+    private var rest = FloatArray(0)
+
     /**
-     * Docelowe spłaszczenie: leżąca ikona – podstawa + ciężar ikon nad nią (dolne bardziej płaskie),
-     * w locie lekko okrągła, złapana palcem – prawie kula. Zmiana powolna, jak topniejąca galaretka.
+     * Woda: leżąca kropla jest spłaszczona zawsze tak samo (bez zależności od ciężaru – to sprzężenie
+     * kształt → styk → kształt rozkołysywało stos), w ruchu prawie okrągła, złapana – kula.
      */
     private fun updateGel(dt: Float) {
         val w = world
         val n = w.n
         if (w.flat.size != n) return
-        val gl = hypot(w.gx, w.gy)
-        val strong = gl > 1f
-        val ux = w.gux; val uy = w.guy
+        if (rest.size != n) rest = FloatArray(n)
+        val strong = hypot(w.gx, w.gy) > 1f
+        val slow = 260f * density
         var any = false
         for (i in 0 until n) {
             if (w.isBox(i)) { w.flat[i] = 0f; continue }
-            val target: Float
-            val rate: Float
-            if (w.grabbed[i]) {
-                target = 0.08f; rate = 9f
-            } else if (w.touching(i) && strong) {
-                // ciężar: ikony w kolumnie nad tą (przeciwnie do grawitacji), zachodzące na nią w poprzek
-                var load = 0
-                for (j in 0 until n) {
-                    if (j == i || w.isBox(j)) continue
-                    val dx = w.x[j] - w.x[i]; val dy = w.y[j] - w.y[i]
-                    val along = dx * ux + dy * uy
-                    val across = abs(-dx * uy + dy * ux)
-                    if (along < -0.5f * w.r[i] && across < (w.r[i] + w.r[j]) * 0.85f) load++
-                }
-                target = GEL_BASE + GEL_LOAD * min(load, 5)
-                rate = 2.2f
-            } else {
-                target = if (strong) 0.14f else 0.1f
-                rate = 2.5f
-            }
+            val lying = !w.grabbed[i] && strong && w.touching(i) && hypot(w.vx[i], w.vy[i]) < slow
+            rest[i] += ((if (lying) 1f else 0f) - rest[i]) * min(1f, 4f * dt)
+            val target = if (w.grabbed[i]) 0.05f else 0.1f + (WATER_FLAT - 0.1f) * rest[i]
+            val rate = if (w.grabbed[i]) 10f else 3f
             val f = w.flat[i]
             val nf = f + (target - f) * min(1f, rate * dt)
-            w.flat[i] = if (abs(nf - target) < 0.002f) target else nf
-            if (w.flat[i] != target) any = true
+            w.flat[i] = if (abs(nf - target) < 0.003f) target else nf
+            if (w.flat[i] != target || (rest[i] > 0.01f && rest[i] < 0.99f)) any = true
         }
         gelBusy = any
     }
@@ -110,7 +97,8 @@ class Squish(private val world: PhysicsWorld, private val density: Float) {
             val hv = w.hitV[i]
             if (hv > minHit && !held[i]) {
                 // siła uderzenia → docelowe spłaszczenie (max ~40% przy galarecie)
-                val kick = min(1f, (hv - minHit) / (2600f * density)) * MAX_SQUASH * g
+                // widżety: słabiej (treść ma zostać czytelna)
+                val kick = min(1f, (hv - minHit) / (2600f * density)) * MAX_SQUASH * g * (if (w.isBox(i)) 0.55f else 1f)
                 if (kick > abs(s[i]) * 0.6f) {
                     val nl = hypot(w.hitNx[i], w.hitNy[i])
                     if (nl > 0.01f) { axX[i] = w.hitNx[i] / nl; axY[i] = w.hitNy[i] / nl }
@@ -182,7 +170,7 @@ class Squish(private val world: PhysicsWorld, private val density: Float) {
         val vx = w.vx[i]; val vy = w.vy[i]
         val sp = sqrt(vx * vx + vy * vy)
         val minSp = 700f * density
-        val has2 = amount > 0.001f && sp > minSp && !w.grabbed[i] && !w.asleep[i] && !held[i]
+        val has2 = amount > 0.001f && !w.isBox(i) && sp > minSp && !w.grabbed[i] && !w.asleep[i] && !held[i]
         if (has2) {
             val st = min(MAX_STRETCH, (sp - minSp) / (7000f * density)) * gain()
             val p = 1f + st
@@ -217,8 +205,7 @@ class Squish(private val world: PhysicsWorld, private val density: Float) {
         private const val MAX_STRETCH = 0.22f
         /** od tej squishiness działa rozciąganie dwoma palcami */
         const val STRETCH_MIN = 0.5f
-        /** ultra-żel: spłaszczenie leżącej ikony i dodatek za każdą ikonę nad nią */
-        private const val GEL_BASE = 0.3f
-        private const val GEL_LOAD = 0.075f
+        /** woda: spłaszczenie leżącej kropli (półosie 1.45 : 0.69) */
+        private const val WATER_FLAT = 0.45f
     }
 }

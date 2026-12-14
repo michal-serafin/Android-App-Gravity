@@ -662,13 +662,13 @@ class MainActivity : Activity(), HomePage.Host, DockView.Host, Workspace.Listene
         // ultra-żel tylko na pulpicie (szuflada ma gęstą stertę z twardymi granicami)
         homeSim.squish.gel = prefs.ultraGel
         if (prefs.ultraGel) {
-            // glut się nie odbija i lepi: bez sprężystości, większe tarcie, wolniejszy obrót
-            homeSim.world.restitution = 0.04f
-            homeSim.world.bodyRestitution = 0.04f
-            homeSim.world.friction = max(prefs.friction, 0.75f)
-            homeSim.world.surfaceFriction = max(prefs.friction, 0.75f) * 0.6f
-            homeSim.world.maxSpin = 7f
-        } else homeSim.world.maxSpin = 22f
+            // woda: krople się nie odbijają, prawie bez tarcia spływają po sobie i rozlewają warstwami, nie obracają się
+            homeSim.world.restitution = 0f
+            homeSim.world.bodyRestitution = 0f
+            homeSim.world.friction = 0.06f
+            homeSim.world.surfaceFriction = 0.04f
+            homeSim.world.rotation = false
+        }
         homeSim.wake()
         drawer.basket.setLook(prefs.iconSizeDp, prefs.labels, prefs.drawerScale)
         gravityBtn.visibility = if (prefs.showGravityButton) View.VISIBLE else View.GONE

@@ -379,9 +379,15 @@ class PhysicsWorld {
     fun step(dt: Float) {
         if (n == 0 || dt <= 0f) return
         if (gel) {
-            // oś spłaszczenia za grawitacją (przy nieważkości zostaje ostatnia)
+            // oś spłaszczenia płynnie za grawitacją (drobne drgania ręki nie obracają kropli; przy nieważkości zostaje)
             val g = sqrt(gx * gx + gy * gy)
-            if (g > 1f) { gux = gx / g; guy = gy / g }
+            if (g > 1f) {
+                val k = min(1f, 5f * dt)
+                val nx = gux + (gx / g - gux) * k
+                val ny = guy + (gy / g - guy) * k
+                val l = sqrt(nx * nx + ny * ny)
+                if (l > 1e-3f) { gux = nx / l; guy = ny / l }
+            }
         }
         // przy wielu ciałach mniej podkroków – inaczej wolna klatka wydłuża dt i spirala spowolnień się nakręca
         val sub = ceil(dt * 480f).toInt().coerceIn(2, if (n > 50) 4 else 8)

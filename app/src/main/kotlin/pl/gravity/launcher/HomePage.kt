@@ -165,6 +165,7 @@ class HomePage(ctx: Context, private val host: Host) : ViewGroup(ctx), Simulatio
             canvas.drawText(context.tr("to add apps or widgets", "aby dodać aplikacje lub widżety"), width / 2f, cy + 20f * density, hintPaint)
             canvas.drawText(context.tr("Swipe up – all apps", "Przesuń w górę – wszystkie aplikacje"), width / 2f, cy + 48f * density, hintPaint)
         }
+        drawGoo(canvas)
         super.dispatchDraw(canvas)
     }
 
@@ -356,6 +357,7 @@ class HomePage(ctx: Context, private val host: Host) : ViewGroup(ctx), Simulatio
             releaseAllGrabs(s)
         }
         clearSquish()
+        invalidate()   // bez warstwy wody
         if (!animate) {
             for (v in itemViews) {
                 v.translationX = 0f; v.translationY = 0f; v.rotation = 0f
@@ -402,6 +404,74 @@ class HomePage(ctx: Context, private val host: Host) : ViewGroup(ctx), Simulatio
             }
             applySquish(i, v)
         }
+        // woda: warstwa cieczy pod ikonami rysuje się od nowa co klatkę
+        if (sim?.squish?.gel == true) invalidate()
+    }
+
+    // ---- woda (ultra-żel): tło każdej ikony wypełnia jej hitbox, a stykające się krople zlewają się w jedną ciecz
+    private var gooNode: android.graphics.RenderNode? = null
+    private val gooPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val gooColors = HashMap<String, Int>()
+    private val gooM = android.graphics.Matrix()
+
+    /** kolor tła ikony: średnia nieprzezroczystych próbek na okręgu blisko krawędzi */
+    private fun gooColor(v: IconView): Int {
+        val a = v.app ?: return 0xFF808080.toInt()
+        val key = a.key + "#" + v.iconPx
+        gooColors[key]?.let { return it }
+        val b = context.iconCache.icon(a, v.iconPx)
+        val s = b.width
+        var rs = 0; var gs = 0; var bs = 0; var cnt = 0
+        for (k in 0 until 32) {
+            val an = k * Math.PI * 2 / 32
+            val px = (s / 2f + Math.cos(an).toFloat() * s * 0.40f).toInt().coerceIn(0, s - 1)
+            val py = (s / 2f + Math.sin(an).toFloat() * s * 0.40f).toInt().coerceIn(0, s - 1)
+            val p = b.getPixel(px, py)
+            if ((p ushr 24) > 200) {
+                rs += (p shr 16) and 0xFF; gs += (p shr 8) and 0xFF; bs += p and 0xFF; cnt++
+            }
+        }
+        val col = if (cnt == 0) 0xFF808080.toInt()
+        else (0xFF shl 24) or ((rs / cnt) shl 16) or ((gs / cnt) shl 8) or (bs / cnt)
+        gooColors[key] = col
+        return col
+    }
+
+    private fun drawGoo(canvas: Canvas) {
+        if (android.os.Build.VERSION.SDK_INT < 31 || !canvas.isHardwareAccelerated) return
+        val s = sim ?: return
+        if (!s.squish.gel) return
+        val w = s.world
+        val node = gooNode ?: android.graphics.RenderNode("goo").also { nd ->
+            // rozmycie + próg przezroczystości = „metaballe”: bliskie krople łączą się mostkami, kolory się mieszają
+            val blur = 9f * density
+            val cm = android.graphics.ColorMatrix(floatArrayOf(
+                1f, 0f, 0f, 0f, 0f,
+                0f, 1f, 0f, 0f, 0f,
+                0f, 0f, 1f, 0f, 0f,
+                0f, 0f, 0f, 16f, -1402f,
+            ))
+            nd.setRenderEffect(android.graphics.RenderEffect.createChainEffect(
+                android.graphics.RenderEffect.createColorFilterEffect(android.graphics.ColorMatrixColorFilter(cm)),
+                android.graphics.RenderEffect.createBlurEffect(blur, blur, android.graphics.Shader.TileMode.DECAL),
+            ))
+            gooNode = nd
+        }
+        node.setPosition(0, 0, width, height)
+        val rc = node.beginRecording()
+        val n = minOf(w.n, itemViews.size)
+        for (i in 0 until n) {
+            val v = itemViews[i]
+            if (v !is IconView) continue
+            gooPaint.color = gooColor(v)
+            rc.save()
+            // ten sam kształt co hitbox i ikona: koło r przekształcone macierzą squish (spłaszczenie wody + drgania)
+            if (s.squish.fill(i, w.x[i], w.y[i], gooM)) rc.concat(gooM)
+            rc.drawCircle(w.x[i], w.y[i], w.r[i], gooPaint)
+            rc.restore()
+        }
+        node.endRecording()
+        canvas.drawRenderNode(node)
     }
 
     private val squishM = android.graphics.Matrix()
@@ -411,7 +481,7 @@ class HomePage(ctx: Context, private val host: Host) : ViewGroup(ctx), Simulatio
      * translation/rotation – więc środek to (w/2 + translationX, h/2 + translationY) w osiach ekranu.
      */
     private fun applySquish(i: Int, v: View) {
-        if (android.os.Build.VERSION.SDK_INT < 29 || v !is IconView) return   // widżety zostają sztywne
+        if (android.os.Build.VERSION.SDK_INT < 29) return
         val sq = sim?.squish ?: return
         val on = sq.fill(i, v.width / 2f + v.translationX, v.height / 2f + v.translationY, squishM)
         if (on) {
