@@ -14,6 +14,13 @@ val keystoreProps = rootProject.file("keystore.properties").takeIf { it.exists()
     Properties().apply { f.inputStream().use { load(it) } }
 }
 
+val appVersion = "1.1"
+
+// pliki APK: GravityLauncher-<wersja>-release.apk / GravityLauncher-<wersja>-debug.apk
+base {
+    archivesName = "GravityLauncher-$appVersion"
+}
+
 android {
     namespace = "pl.gravity.launcher"
     compileSdk = 37
@@ -23,7 +30,7 @@ android {
         minSdk = 26
         targetSdk = 36
         versionCode = 2
-        versionName = "1.1"
+        versionName = appVersion
     }
 
     signingConfigs {

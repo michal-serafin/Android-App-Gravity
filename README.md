@@ -1,5 +1,7 @@
 # Gravity Launcher
 
+**English** · [Polski](README.pl.md)
+
 An Android home screen where app icons are physical objects: tilt the phone and they slide, bounce and collide.
 
 - **Gravity mode:** icons and widgets fall with the phone's tilt. You can throw them and freeze them. Positions are kept until the screen locks.
@@ -23,7 +25,8 @@ Requires **Android 8.0 (API 26) or newer**. Some features depend on newer versio
 ## Install
 
 ### Option A – on the phone only
-1. Download `app-release.apk` from **Releases**, open it and allow installing from this source.
+1. On the repository page, open **Releases** (right-hand column) and download the newest `GravityLauncher-<version>-release.apk`, for example `GravityLauncher-1.1-release.apk`.
+   Open the file on the phone. Android asks to allow installing apps from this source (your browser or file manager): allow it, go back and tap **Install**.
 2. Open Gravity Launcher and tap **Set Gravity as the default home screen**. That is the only required step. No special permissions and no accessibility service are needed.
 
 **Optional, Xiaomi/POCO/Redmi only.** These phones show only 3 buttons with any launcher other than their own. If you want gestures there, the Setup list offers them (or tap **Not now**):
@@ -42,20 +45,21 @@ This installs the APK and sets it as the default home. On Xiaomi/POCO/Redmi it a
 
 Windows:
 ```powershell
-powershell -ExecutionPolicy Bypass -File tools\install.ps1 -Apk path\to\app.apk
+powershell -ExecutionPolicy Bypass -File tools\install.ps1 -Apk path\to\GravityLauncher-1.1-release.apk
 ```
 
 macOS / Linux:
 ```sh
-sh tools/install.sh path/to/app.apk
+sh tools/install.sh path/to/GravityLauncher-1.1-release.apk
 ```
 
-Leave out the APK path to use the one you just built.
+Leave out the APK path to use the newest one you built (`GravityLauncher-<version>-release.apk`, otherwise `-debug.apk`).
 
 ## Build
 Requires JDK 17+ (the JBR from Android Studio works) and the Android SDK (compileSdk 37).
 ```sh
-./gradlew assembleDebug        # app/build/outputs/apk/debug/app-debug.apk
+./gradlew assembleDebug        # app/build/outputs/apk/debug/GravityLauncher-<version>-debug.apk
+./gradlew assembleRelease      # app/build/outputs/apk/release/GravityLauncher-<version>-release.apk
 ```
 
 ## Safety

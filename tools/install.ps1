@@ -18,8 +18,11 @@ if (-not $adb) { throw 'adb not found. Install "Android SDK Platform-Tools" and 
 
 if (-not $Apk) {
     $root = Split-Path $PSScriptRoot -Parent
-    $Apk = @("$root\app\build\outputs\apk\release\app-release.apk", "$root\app\build\outputs\apk\debug\app-debug.apk") |
-        Where-Object { Test-Path $_ } | Select-Object -First 1
+    # najnowszy zbudowany plik: GravityLauncher-<wersja>-release.apk, potem -debug.apk
+    $Apk = @("$root\app\build\outputs\apk\release", "$root\app\build\outputs\apk\debug") |
+        Where-Object { Test-Path $_ } |
+        ForEach-Object { Get-ChildItem $_ -Filter *.apk | Sort-Object LastWriteTime -Descending | Select-Object -First 1 } |
+        Select-Object -First 1 -ExpandProperty FullName
 }
 if (-not $Apk -or -not (Test-Path $Apk)) { throw 'APK not found. Pass -Apk <file> or build it first: gradlew assembleDebug' }
 

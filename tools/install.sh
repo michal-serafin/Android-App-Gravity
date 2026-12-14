@@ -18,8 +18,10 @@ done
 command -v adb >/dev/null 2>&1 || { echo 'adb not found. Install Android SDK Platform-Tools.'; exit 1; }
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 if [ -z "$APK" ]; then
-  for c in "$ROOT/app/build/outputs/apk/release/app-release.apk" "$ROOT/app/build/outputs/apk/debug/app-debug.apk"; do
-    [ -f "$c" ] && APK="$c" && break
+  # najnowszy zbudowany plik: GravityLauncher-<wersja>-release.apk, potem -debug.apk
+  for d in "$ROOT/app/build/outputs/apk/release" "$ROOT/app/build/outputs/apk/debug"; do
+    c=$(ls -t "$d"/*.apk 2>/dev/null | head -n 1)
+    [ -n "$c" ] && [ -f "$c" ] && APK="$c" && break
   done
 fi
 [ -f "$APK" ] || { echo 'APK not found. Pass a path or build first: ./gradlew assembleDebug'; exit 1; }
