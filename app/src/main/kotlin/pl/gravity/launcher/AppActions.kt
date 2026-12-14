@@ -23,6 +23,13 @@ object AppActions {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
             .putExtra(XSPACE_SELECTED, true)
 
+    /**
+     * Pakiety zamknięte w ostatnich aplikacjach Gravity. Android 14+ nie pozwala zwykłej aplikacji zakończyć
+     * cudzego procesu, więc przy następnym uruchomieniu z ikony czyścimy stary stos ekranów aplikacji –
+     * startuje od zera, jak po zamknięciu w launcherze POCO, a nie wraca do miejsca sprzed godziny.
+     */
+    val closedApps: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
+
     /** [rectInView] – prostokąt ikony we współrzędnych [source] (do animacji otwierania z ikony). */
     fun launch(activity: Activity, app: AppEntry, source: View?, rectInView: Rect?) {
         val la = activity.getSystemService(LauncherApps::class.java)
@@ -41,6 +48,7 @@ object AppActions {
                 // własny profil: zwykłe uruchomienie ze znacznikiem MIUI „wersja już wybrana” –
                 // bez niego aplikacje „dual” zawsze pytają, którą wersję otworzyć
                 val i = mainIntent(app.component).apply { sourceBounds = screenRect }
+                if (closedApps.remove(app.component.packageName)) i.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK)
                 activity.startActivity(i, opts)
             } else {
                 la.startMainActivity(app.component, app.user, screenRect, opts)

@@ -861,6 +861,7 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
 
     override fun onDismissed(pkg: String) {
         recents.forget(pkg)
+        AppActions.closedApps += pkg
         mru.remove(pkg)
         snapshots.remove(pkg)
         // zamknij aplikację w tle (działa tylko, gdy nie jest na pierwszym planie)
@@ -869,6 +870,7 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
 
     override fun onClearAll(pkgs: List<String>) {
         mru.removeAll(pkgs.toSet())
+        AppActions.closedApps += pkgs
         for (p in pkgs) snapshots.remove(p)
         killLater(pkgs, 600)
     }
