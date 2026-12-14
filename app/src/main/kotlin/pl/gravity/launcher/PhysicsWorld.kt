@@ -1,0 +1,960 @@
+package pl.gravity.launcher
+
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sign
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+/**
+ * Fizyka 2D: dyski (ikony, obracają się) i prostokąty (widżety, bez obrotu, cięższe).
+ * Jednostki: piksele, sekundy. Oś y w dół, dodatni kąt = zgodnie z zegarem.
+ *
+ * - pole przyspieszeń: grawitacja w płaszczyźnie ekranu + bezwładność od potrząsania
+ *   + siły odśrodkowa, Eulera i Coriolisa od obrotu telefonu (żyroskop)
+ * - kolizje metodą impulsów: restytucja + tarcie Coulomba (z obrotem dysków)
+ * - tarcie o "szybę" proporcjonalne do grawitacji prostopadłej do ekranu
+ */
+class PhysicsWorld {
+    var n = 0
+        private set
+    var x = FloatArray(0)
+        private set
+    var y = FloatArray(0)
+        private set
+    var vx = FloatArray(0)
+        private set
+    var vy = FloatArray(0)
+        private set
+    var ang = FloatArray(0)
+        private set
+    var av = FloatArray(0)
+        private set
+    /** promień dysku (dla prostokąta: promień opisany – tylko informacyjnie) */
+    var r = FloatArray(0)
+        private set
+    /** pół-szerokość / pół-wysokość prostokąta; hw == 0 -> dysk */
+    var hw = FloatArray(0)
+        private set
+    var hh = FloatArray(0)
+        private set
+    var invM = FloatArray(0)
+    /** odwrotny moment bezwładności (dysk: 2/(m r²), prostokąt: 12/(m (w²+h²))) */
+    var invI = FloatArray(0)
+    /** złapane „na gwoździu”: punkt ciała (w jego układzie) trzymany pod palcem, reszta wisi i się kołysze */
+    var pinned = BooleanArray(0)
+    private var pinLX = FloatArray(0)
+    private var pinLY = FloatArray(0)
+        private set
+    /** duch = bez kolizji (np. ikona znikająca przy zmianie filtra) */
+    var ghost = BooleanArray(0)
+        private set
+    var grabbed = BooleanArray(0)
+        private set
+    var tx = FloatArray(0)
+        private set
+    var ty = FloatArray(0)
+        private set
+
+    // granice
+    var left = 0f
+    var top = 0f
+    var right = 100f
+    var bottom = 100f
+    var screenW = 100f
+    var screenH = 100f
+    var cornerRadius = 0f
+
+    // materiał
+    var restitution = 0.45f
+    /** sprężystość zderzeń ikona–ikona (osobno od ścian) */
+    var bodyRestitution = 0.45f
+    var friction = 0.4f
+    var surfaceFriction = 0.25f
+    var rotation = true
+    var maxSpeed = 15000f
+    var restThreshold = 100f
+    /** najmocniejsze uderzenie (px/s) od ostatniego odczytu – do wibracji */
+    var impactMax = 0f
+    /** prędkość uderzenia, od której liczy się do [impactMax] */
+    var impactMin = 600f
+    /** maks. prędkość obrotu ikony (rad/s) – bez tego ciasny stos potrafi kręcić się w nieskończoność */
+    var maxSpin = 22f
+    private var contacts = IntArray(0)
+
+    /**
+     * Twarde granice (szuflada): na końcu każdego podkroku ciała są rozsuwane czysto pozycyjnie,
+     * od spodu stosu (wg kierunku grawitacji) w górę, a niższe ciało jest podporą (nie rusza się).
+     * Dzięki temu wysoki stos nie ugina się jak sprężyna i ikony nie wchodzą na siebie.
+     */
+    var hardContacts = false
+    var hardPasses = 2
+    /** wypychanie w górę zakleszczonych par stojących obok siebie (patrz circleCircle) */
+    var popUp = false
+    var killApproach = true
+    var hardEvery = true
+    var dynSleep = true
+    var asymSupport = true
+    /** prędkość (px/s), poniżej której ciało w kontakcie z sąsiadami jest wyhamowywane – stos zasypia zamiast drgać */
+    var settleSpeed = 0f
+
+    /**
+     * Tarcie statyczne przez usypianie (jak piasek): ciało w spoczynku i w kontakcie zamarza – nie liczy grawitacji,
+     * a dla innych jest nieruchomą podporą. Budzi się przy wyraźnej zmianie przechyłu ([wakeAccel]),
+     * potrąceniu ([wakeSpeed]), złapaniu albo utracie podparcia. W spoczynku drgania są niemożliwe z definicji.
+     */
+    var sleepEnabled = false
+    var sleepSpeed = 22f
+    var sleepTime = 0.2f
+    var wakeSpeed = 90f
+    /** zmiana wektora grawitacji (px/s²), która budzi cały stos; ustawiana przez symulację */
+    var wakeAccel = 0f
+    private var asleep = BooleanArray(0)
+    /** podparcie po lewej / prawej stronie linii grawitacji (stabilne leżenie = obie strony albo dno) */
+    private var supL = BooleanArray(0)
+    private var supR = BooleanArray(0)
+    private var gnx = 0f
+    private var gny = 0f
+    private var gFlat = true
+    /** pary dwóch śpiących liczone tylko w pierwszej iteracji podkroku (styk/podparcie), potem pomijane */
+    private var countSleeping = true
+    private var still = FloatArray(0)
+    private var sleepR = FloatArray(0)
+    private var refGx = 0f
+    private var refGy = 0f
+    private var bL = 0f; private var bT = 0f; private var bR = 0f; private var bB = 0f
+
+    fun isAsleep(i: Int) = i < asleep.size && asleep[i]
+
+    fun wakeAll() {
+        asleep.fill(false)
+        still.fill(0f)
+    }
+
+    private fun wakeBody(i: Int) {
+        asleep[i] = false
+        still[i] = 0f
+    }
+
+    private fun sleepy(i: Int) = sleepEnabled && asleep[i]
+
+    /** (dx,dy) – kierunek od ciała do tego, co je podpiera */
+    private fun noteSupport(i: Int, dx: Float, dy: Float) {
+        if (!sleepEnabled) return
+        if (gFlat) { supL[i] = true; supR[i] = true; return }
+        val d = dx * gnx + dy * gny
+        if (d < -0.1f) return            // podpora nad ciałem nie trzyma
+        if (d > 0.92f) { supL[i] = true; supR[i] = true; return }   // dno / ikona dokładnie pod spodem
+        val c = gnx * dy - gny * dx
+        if (c > 0.05f) supR[i] = true else if (c < -0.05f) supL[i] = true
+    }
+
+    private fun stable(i: Int) = supL[i] && supR[i]
+    private var projecting = false
+
+    // wejścia (px/s²) – ustawiane co klatkę
+    var gx = 0f
+    var gy = 0f
+    var gz = 0f
+    /** mnożnik sił od ruchu telefonu (obrót w płaszczyźnie ekranu) – skalowany z grawitacją */
+    var motionGain = 1f
+    var shakeX = 0f
+    var shakeY = 0f
+    val omega = FloatArray(3)
+    val alpha = FloatArray(3)
+    var pxPerMeter = 1000f
+
+    fun allocate(count: Int) {
+        n = count
+        x = FloatArray(count); y = FloatArray(count)
+        vx = FloatArray(count); vy = FloatArray(count)
+        ang = FloatArray(count); av = FloatArray(count)
+        r = FloatArray(count); hw = FloatArray(count); hh = FloatArray(count)
+        invM = FloatArray(count) { 1f }
+        invI = FloatArray(count)
+        pinned = BooleanArray(count)
+        pinLX = FloatArray(count)
+        pinLY = FloatArray(count)
+        ghost = BooleanArray(count)
+        grabbed = BooleanArray(count)
+        tx = FloatArray(count); ty = FloatArray(count)
+        contacts = IntArray(count)
+        asleep = BooleanArray(count)
+        supL = BooleanArray(count)
+        supR = BooleanArray(count)
+        still = FloatArray(count)
+        sleepR = FloatArray(count)
+    }
+
+    fun isBox(i: Int) = hw[i] > 0f
+
+    /**
+     * Złap ciało w punkcie (px, py) jak na gwoździu: ten punkt idzie za palcem ([tx]/[ty] = palec),
+     * a grawitacja obraca resztę wokół niego (wahadło). Puszczenie: grabbed = false.
+     */
+    fun pin(i: Int, px: Float, py: Float) {
+        val dx = px - x[i]
+        val dy = py - y[i]
+        val c = cos(ang[i]); val s = sin(ang[i])
+        pinLX[i] = dx * c + dy * s
+        pinLY[i] = -dx * s + dy * c
+        pinned[i] = true
+        grabbed[i] = true
+        tx[i] = px; ty[i] = py
+    }
+
+    /** prędkość w punkcie gwoździa ma doprowadzić go do palca w tym podkroku (twarde więzy z obrotem) */
+    private fun solvePins(h: Float) {
+        for (i in 0 until n) {
+            if (!pinned[i]) continue
+            val c = cos(ang[i]); val s = sin(ang[i])
+            val rx = pinLX[i] * c - pinLY[i] * s
+            val ry = pinLX[i] * s + pinLY[i] * c
+            val tvx = (tx[i] - (x[i] + rx)) / h
+            val tvy = (ty[i] - (y[i] + ry)) / h
+            val dvx = tvx - (vx[i] - av[i] * ry)
+            val dvy = tvy - (vy[i] + av[i] * rx)
+            val im = invM[i]
+            val ii = if (rotation) invI[i] else 0f
+            val k11 = im + ii * ry * ry
+            val k12 = -ii * rx * ry
+            val k22 = im + ii * rx * rx
+            val det = k11 * k22 - k12 * k12
+            if (det <= 1e-12f) continue
+            val px = (k22 * dvx - k12 * dvy) / det
+            val py = (-k12 * dvx + k11 * dvy) / det
+            vx[i] += px * im; vy[i] += py * im
+            av[i] += ii * (rx * py - ry * px)
+            // tłumienie kołysania (inaczej wahadło bujałoby się bez końca)
+            av[i] *= (1f - 1.6f * h).coerceAtLeast(0f)
+        }
+    }
+
+    /** masa proporcjonalna do pola; dysk o promieniu [refRadius] ma masę 1 */
+    fun computeMasses(refRadius: Float) {
+        val ref = (PI * refRadius * refRadius).toFloat().coerceAtLeast(1f)
+        for (i in 0 until n) {
+            val area = if (isBox(i)) 4f * hw[i] * hh[i] else (PI * r[i] * r[i]).toFloat()
+            invM[i] = ref / area.coerceAtLeast(1f)
+            invI[i] = if (isBox(i)) 3f * invM[i] / (hw[i] * hw[i] + hh[i] * hh[i]).coerceAtLeast(1f)
+            else 2f * invM[i] / (r[i] * r[i]).coerceAtLeast(1f)
+        }
+    }
+
+    fun hit(px: Float, py: Float): Int {
+        for (i in n - 1 downTo 0) {
+            if (ghost[i]) continue
+            if (isBox(i)) {
+                // punkt w układzie obróconego prostokąta
+                val dx = px - x[i]
+                val dy = py - y[i]
+                val c = cos(ang[i]); val s = sin(ang[i])
+                if (abs(dx * c + dy * s) <= hw[i] && abs(-dx * s + dy * c) <= hh[i]) return i
+            } else {
+                val dx = x[i] - px
+                val dy = y[i] - py
+                if (dx * dx + dy * dy <= r[i] * r[i]) return i
+            }
+        }
+        return -1
+    }
+
+    /** połowa szerokości/wysokości obrysu (AABB) – dla obróconego prostokąta większa niż hw/hh */
+    private fun ex(i: Int): Float {
+        if (!isBox(i)) return r[i]
+        if (ang[i] == 0f) return hw[i]
+        return abs(cos(ang[i])) * hw[i] + abs(sin(ang[i])) * hh[i]
+    }
+
+    private fun ey(i: Int): Float {
+        if (!isBox(i)) return r[i]
+        if (ang[i] == 0f) return hh[i]
+        return abs(sin(ang[i])) * hw[i] + abs(cos(ang[i])) * hh[i]
+    }
+
+    fun clampAll() {
+        for (i in 0 until n) clampBody(i)
+    }
+
+    fun clampBody(i: Int) {
+        if (pinned[i] && grabbed[i]) return
+        val ax = ex(i)
+        val ay = ey(i)
+        x[i] = x[i].coerceIn(left + ax, max(left + ax, right - ax))
+        y[i] = y[i].coerceIn(top + ay, max(top + ay, bottom - ay))
+    }
+
+    fun stopAll() {
+        for (i in 0 until n) {
+            vx[i] = 0f; vy[i] = 0f; av[i] = 0f
+        }
+    }
+
+    fun step(dt: Float) {
+        if (n == 0 || dt <= 0f) return
+        // przy wielu ciałach mniej podkroków – inaczej wolna klatka wydłuża dt i spirala spowolnień się nakręca
+        val sub = ceil(dt * 480f).toInt().coerceIn(2, if (n > 50) 4 else 8)
+        if (sleepEnabled) {
+            val g = sqrt(gx * gx + gy * gy)
+            // telefon prawie płasko (przechył < ~5°): w płaszczyźnie ekranu brak „dołu” – każdy styk trzyma
+            gFlat = g < 1f || g < 0.8f * wakeAccel
+            if (!gFlat) { gnx = gx / g; gny = gy / g }
+        }
+        val h = dt / sub
+        for (i in 0 until n) if (pinned[i] && !grabbed[i]) pinned[i] = false
+        for (i in 0 until n) if (grabbed[i] && !pinned[i]) {
+            vx[i] = ((tx[i] - x[i]) / dt).coerceIn(-maxSpeed, maxSpeed)
+            vy[i] = ((ty[i] - y[i]) / dt).coerceIn(-maxSpeed, maxSpeed)
+            av[i] *= 0.85f
+        }
+        if (sleepEnabled) wakeCheck()
+        // dużo ciał (szuflada) = głębokie stosy: więcej iteracji, żeby się nie przenikały i nie drgały
+        val iters = if (n > 120) 6 else if (n > 50) 4 else 3
+        repeat(sub) { s ->
+            solvePins(h)
+            integrate(h)
+            contacts.fill(0)
+            if (sleepEnabled) { supL.fill(false); supR.fill(false) }
+            buildGrid()
+            repeat(iters) { it2 ->
+                countSleeping = it2 == 0
+                solvePairs()
+                solveBounds()
+            }
+            countSleeping = true
+            if (hardContacts && (hardEvery || s == sub - 1)) {
+                projecting = true
+                repeat(hardPasses) {
+                    clampFree()
+                    solvePairsOrdered()
+                }
+                clampFree()
+                projecting = false
+            }
+            if (settleSpeed > 0f) settle()
+            if (sleepEnabled) sleepUpdate(h)
+        }
+    }
+
+    // ---------------------------------------------------------------- integracja
+
+    private fun integrate(h: Float) {
+        val invPpm = 1f / pxPerMeter
+        val cx = screenW * 0.5f
+        val cy = screenH * 0.5f
+        val wx = omega[0]; val wy = omega[1]; val wz = omega[2]
+        val az = alpha[2]
+        val spin = abs(wx) + abs(wy) + abs(wz) + abs(az) > 1e-4f
+        val drop = surfaceFriction * gz * h
+        val drag = 1f - 0.08f * h
+        val spinDrag = 1f - 1.2f * h
+        val minSpinDecel = 2.5f * h
+        val maxS = maxSpeed
+        for (i in 0 until n) {
+            if (sleepEnabled && asleep[i]) {
+                vx[i] = 0f; vy[i] = 0f; av[i] = 0f
+                continue
+            }
+            if (grabbed[i] && !pinned[i]) {
+                x[i] += vx[i] * h
+                y[i] += vy[i] * h
+                continue
+            }
+            var ax = gx + shakeX
+            var ay = gy + shakeY
+            if (spin) {
+                val rx = (x[i] - cx) * invPpm
+                val ry = -(y[i] - cy) * invPpm
+                val vdx = vx[i] * invPpm
+                val vdy = -vy[i] * invPpm
+                val ux = -wz * ry
+                val uy = wz * rx
+                val uz = wx * ry - wy * rx
+                val cxv = wy * uz - wz * uy
+                val cyv = wz * ux - wx * uz
+                val fx = -cxv + az * ry + 2f * wz * vdy
+                val fy = -cyv - az * rx - 2f * wz * vdx
+                ax += fx * pxPerMeter * motionGain
+                ay -= fy * pxPerMeter * motionGain
+            }
+            var nvx = (vx[i] + ax * h) * drag
+            var nvy = (vy[i] + ay * h) * drag
+            val sp = sqrt(nvx * nvx + nvy * nvy)
+            if (sp <= drop) {
+                nvx = 0f; nvy = 0f
+            } else {
+                var k = if (drop > 0f) (sp - drop) / sp else 1f
+                if (sp * k > maxS) k = maxS / sp
+                nvx *= k; nvy *= k
+            }
+            vx[i] = nvx
+            vy[i] = nvy
+            if (rotation && r[i] > 0f) {
+                // w kontakcie z sąsiadami obrót gaśnie szybciej (opór toczenia)
+                val c = min(contacts[i], 4)
+                var a = av[i] * spinDrag * (1f - 1.5f * c * h).coerceAtLeast(0.5f)
+                a = a.coerceIn(-maxSpin, maxSpin)
+                // wiszący na palcu: bez hamowania „z leżenia” – ma zawisnąć pionowo, kołysząc się
+                val ad = if (pinned[i]) 0f else max(2f * drop / r[i], minSpinDecel)
+                av[i] = if (abs(a) <= ad) 0f else a - sign(a) * ad
+                ang[i] += av[i] * h
+            } else {
+                av[i] = 0f
+                // bez obracania ikony powoli się prostują
+                if (ang[i] != 0f) ang[i] = if (abs(ang[i]) < 0.002f) 0f else ang[i] * (1f - 6f * h).coerceAtLeast(0f)
+            }
+            x[i] += nvx * h
+            y[i] += nvy * h
+        }
+    }
+
+    // ---------------------------------------------------------------- broadphase
+    // siatka; ciało trafia do wszystkich komórek, które zachodzi jego AABB.
+    // para jest sprawdzana tylko w komórce zawierającej lewy-górny róg przecięcia ich AABB
+    // (dzięki temu żadna para nie jest liczona dwa razy)
+
+    private var cell = 64f
+    private var cols = 1
+    private var rows = 1
+    private var head = IntArray(0)
+    private var entBody = IntArray(64)
+    private var entNext = IntArray(64)
+    private var entCount = 0
+
+    private fun buildGrid() {
+        var maxD = 24f
+        for (i in 0 until n) if (!isBox(i)) maxD = max(maxD, 2f * r[i])
+        cell = maxD
+        cols = max(1, ceil(screenW / cell).toInt() + 2)
+        rows = max(1, ceil(screenH / cell).toInt() + 2)
+        val cells = cols * rows
+        if (head.size < cells) head = IntArray(cells)
+        head.fill(-1, 0, cells)
+        entCount = 0
+        for (i in 0 until n) {
+            if (ghost[i]) continue
+            val c0 = colOf(x[i] - ex(i)); val c1 = colOf(x[i] + ex(i))
+            val r0 = rowOf(y[i] - ey(i)); val r1 = rowOf(y[i] + ey(i))
+            for (rr in r0..r1) for (cc in c0..c1) {
+                if (entCount == entBody.size) {
+                    entBody = entBody.copyOf(entCount * 2)
+                    entNext = entNext.copyOf(entCount * 2)
+                }
+                val c = cc + rr * cols
+                entBody[entCount] = i
+                entNext[entCount] = head[c]
+                head[c] = entCount
+                entCount++
+            }
+        }
+    }
+
+    private fun colOf(px: Float) = ((px / cell).toInt() + 1).coerceIn(0, cols - 1)
+    private fun rowOf(py: Float) = ((py / cell).toInt() + 1).coerceIn(0, rows - 1)
+
+    private fun solvePairs() {
+        val cells = cols * rows
+        for (c in 0 until cells) {
+            var a = head[c]
+            while (a != -1) {
+                val i = entBody[a]
+                var b = entNext[a]
+                while (b != -1) {
+                    val j = entBody[b]
+                    if (i != j) pairInCell(i, j, c)
+                    b = entNext[b]
+                }
+                a = entNext[a]
+            }
+        }
+    }
+
+    /** jak [solvePairs], ale komórki od spodu stosu (zgodnie z grawitacją) w górę */
+    private fun solvePairsOrdered() {
+        val rowDown = gy > 0f
+        val colDown = gx > 0f
+        for (ri in 0 until rows) {
+            val rr = if (rowDown) rows - 1 - ri else ri
+            for (ci in 0 until cols) {
+                val cc = if (colDown) cols - 1 - ci else ci
+                val c = cc + rr * cols
+                var a = head[c]
+                while (a != -1) {
+                    val i = entBody[a]
+                    var b = entNext[a]
+                    while (b != -1) {
+                        val j = entBody[b]
+                        if (i != j) pairInCell(i, j, c)
+                        b = entNext[b]
+                    }
+                    a = entNext[a]
+                }
+            }
+        }
+    }
+
+    /** budzenie całego stosu: wyraźna zmiana przechyłu, szarpnięcie, obrót telefonu albo zmiana granic */
+    private fun wakeCheck() {
+        val dx = gx - refGx
+        val dy = gy - refGy
+        val wa2 = wakeAccel * wakeAccel
+        val shake = shakeX * shakeX + shakeY * shakeY
+        val bounds = left != bL || top != bT || right != bR || bottom != bB
+        // przechył NIE budzi całego stosu: śpiące ciała co krok sprawdzają podparcie względem obecnej grawitacji
+        // i budzą się pojedynczo, gdy tracą równowagę (lawina od krawędzi, reszta stoi)
+        if (bounds || (wakeAccel > 0f && shake > wa2) || abs(omega[2]) > 0.25f) {
+            wakeAll()
+            refGx = gx; refGy = gy
+            bL = left; bT = top; bR = right; bB = bottom
+        }
+        for (i in 0 until n) {
+            // złapane albo zmieniające rozmiar (animacje filtrów) – zawsze żywe
+            if (grabbed[i] || ghost[i]) wakeBody(i)
+            else if (asleep[i] && r[i] != sleepR[i]) wakeBody(i)
+        }
+    }
+
+    private fun sleepUpdate(h: Float) {
+        // próg nie niższy niż przyrost prędkości z grawitacji w jednym podkroku (inaczej przy 60 Hz nic nie zaśnie)
+        val sp = if (dynSleep) max(sleepSpeed, 1.5f * sqrt(gx * gx + gy * gy) * h) else sleepSpeed
+        val s2 = sp * sp
+        for (i in 0 until n) {
+            if (grabbed[i] || ghost[i]) continue
+            if (asleep[i]) {
+                if (contacts[i] == 0 || !stable(i)) wakeBody(i)   // straciło podparcie
+                continue
+            }
+            val v2 = vx[i] * vx[i] + vy[i] * vy[i]
+            if (contacts[i] > 0 && stable(i) && v2 < s2) {
+                still[i] += h
+                if (still[i] >= sleepTime) {
+                    asleep[i] = true
+                    vx[i] = 0f; vy[i] = 0f; av[i] = 0f
+                    sleepR[i] = r[i]
+                    // odniesienie przechyłu = chwila, w której stos zasypia
+                    refGx = gx; refGy = gy
+                }
+            } else {
+                still[i] = 0f
+            }
+        }
+    }
+
+    /** ciała dotykające sąsiadów i prawie nieruchome: mocne tłumienie (spoczynek zamiast mikrodrgań) */
+    private fun settle() {
+        val s2 = settleSpeed * settleSpeed
+        for (i in 0 until n) {
+            if (grabbed[i] || contacts[i] < 2) continue
+            val v2 = vx[i] * vx[i] + vy[i] * vy[i]
+            if (v2 < s2) {
+                vx[i] *= 0.3f; vy[i] *= 0.3f
+                av[i] *= 0.3f
+            }
+        }
+    }
+
+    private fun clampFree() {
+        for (i in 0 until n) clampBody(i)
+    }
+
+    private fun pairInCell(i: Int, j: Int, c: Int) {
+        if (sleepEnabled && !countSleeping && asleep[i] && asleep[j]) return
+        val iMinX = x[i] - ex(i); val iMaxX = x[i] + ex(i)
+        val iMinY = y[i] - ey(i); val iMaxY = y[i] + ey(i)
+        val jMinX = x[j] - ex(j); val jMaxX = x[j] + ex(j)
+        val jMinY = y[j] - ey(j); val jMaxY = y[j] + ey(j)
+        if (iMaxX < jMinX || jMaxX < iMinX || iMaxY < jMinY || jMaxY < iMinY) return
+        val ix = max(iMinX, jMinX)
+        val iy = max(iMinY, jMinY)
+        if (colOf(ix) + rowOf(iy) * cols != c) return
+        collide(i, j)
+    }
+
+    private fun collide(i: Int, j: Int) {
+        if (grabbed[i] && grabbed[j]) return
+        val bi = isBox(i)
+        val bj = isBox(j)
+        when {
+            !bi && !bj -> circleCircle(i, j)
+            bi && bj -> boxBox(i, j)
+            bi -> circleBox(j, i)
+            else -> circleBox(i, j)
+        }
+    }
+
+    private fun circleCircle(i: Int, j: Int) {
+        val dx = x[j] - x[i]
+        val dy = y[j] - y[i]
+        val rs = r[i] + r[j]
+        val d2 = dx * dx + dy * dy
+        // śpiące ciała liczą styk z małym zapasem – inaczej spoczywający stos „traciłby podparcie”
+        val m = if (sleepEnabled && (asleep[i] || asleep[j])) 1.5f else 0f
+        if (d2 >= (rs + m) * (rs + m)) return
+        val d = sqrt(d2)
+        if (d >= rs) {
+            contacts[i]++; contacts[j]++
+            if (d > 1e-3f) { noteSupport(i, dx / d, dy / d); noteSupport(j, -dx / d, -dy / d) }
+            return
+        }
+        var nx = if (d < 1e-3f) 1f else dx / d
+        var ny = if (d < 1e-3f) 0f else dy / d
+        val pen = rs - d
+        // wciśnięte obok siebie w poprzek grawitacji (np. przepełniony rząd na dnie): czysto poziome rozpychanie
+        // nigdy ich nie rozdzieli – przechyl kierunek w górę, żeby j „wyskoczyło” piętro wyżej
+        val g2 = gx * gx + gy * gy
+        if (popUp && g2 > 1f && pen > 0.15f * min(r[i], r[j])) {
+            val gl = sqrt(g2)
+            val ux = gx / gl; val uy = gy / gl
+            if (abs(nx * ux + ny * uy) < 0.2f) {
+                nx -= ux * 0.45f; ny -= uy * 0.45f
+                val l = sqrt(nx * nx + ny * ny)
+                nx /= l; ny /= l
+            }
+        }
+        resolve(i, j, nx, ny, pen, r[i], r[j])
+    }
+
+    /** c = dysk, b = (obrócony) prostokąt; normalna od dysku do prostokąta */
+    private fun circleBox(c: Int, b: Int) {
+        val cs = cos(ang[b]); val sn = sin(ang[b])
+        val dx0 = x[c] - x[b]
+        val dy0 = y[c] - y[b]
+        val lx = dx0 * cs + dy0 * sn
+        val ly = -dx0 * sn + dy0 * cs
+        val qlx = lx.coerceIn(-hw[b], hw[b])
+        val qly = ly.coerceIn(-hh[b], hh[b])
+        val qx = x[b] + qlx * cs - qly * sn
+        val qy = y[b] + qlx * sn + qly * cs
+        val dx = x[c] - qx
+        val dy = y[c] - qy
+        val d2 = dx * dx + dy * dy
+        val rad = r[c]
+        if (d2 > 1e-6f) {
+            val m = if (sleepEnabled && (asleep[c] || asleep[b])) 1.5f else 0f
+            if (d2 >= (rad + m) * (rad + m)) return
+            val d = sqrt(d2)
+            if (d >= rad) {
+                contacts[c]++; contacts[b]++
+                noteSupport(c, -dx / d, -dy / d); noteSupport(b, dx / d, dy / d)
+                return
+            }
+            boxContact(c, b, -dx / d, -dy / d, rad - d, qx, qy)
+        } else {
+            // środek dysku w środku prostokąta – wypchnij najkrótszą drogą (w układzie prostokąta)
+            val dl = lx + hw[b]; val dr = hw[b] - lx; val dt = ly + hh[b]; val db = hh[b] - ly
+            val m = min(min(dl, dr), min(dt, db))
+            when (m) {
+                dl -> boxContact(c, b, cs, sn, dl + rad, x[c], y[c])
+                dr -> boxContact(c, b, -cs, -sn, dr + rad, x[c], y[c])
+                dt -> boxContact(c, b, -sn, cs, dt + rad, x[c], y[c])
+                else -> boxContact(c, b, sn, -cs, db + rad, x[c], y[c])
+            }
+        }
+    }
+
+    /** dwa obrócone prostokąty: SAT na 4 osiach, punkt styku = średnia rogów leżących w drugim prostokącie */
+    private fun boxBox(i: Int, j: Int) {
+        val ci = cos(ang[i]); val si = sin(ang[i])
+        val cj = cos(ang[j]); val sj = sin(ang[j])
+        val dx = x[j] - x[i]
+        val dy = y[j] - y[i]
+        var best = Float.MAX_VALUE
+        var bnx = 0f
+        var bny = 0f
+        for (k in 0 until 4) {
+            val ax = when (k) { 0 -> ci; 1 -> -si; 2 -> cj; else -> -sj }
+            val ay = when (k) { 0 -> si; 1 -> ci; 2 -> sj; else -> cj }
+            val ra = hw[i] * abs(ci * ax + si * ay) + hh[i] * abs(-si * ax + ci * ay)
+            val rb = hw[j] * abs(cj * ax + sj * ay) + hh[j] * abs(-sj * ax + cj * ay)
+            val dd = dx * ax + dy * ay
+            val o = ra + rb - abs(dd)
+            if (o <= 0f) return
+            if (o < best) {
+                best = o
+                val sg = if (dd >= 0f) 1f else -1f
+                bnx = ax * sg; bny = ay * sg
+            }
+        }
+        var sx = 0f
+        var sy = 0f
+        var cnt = 0
+        fun corners(a: Int, b: Int, ca: Float, sa: Float, cb: Float, sb: Float) {
+            for (k in 0 until 4) {
+                val ux = if (k and 1 == 0) -1f else 1f
+                val uy = if (k < 2) -1f else 1f
+                val px = x[a] + ux * hw[a] * ca - uy * hh[a] * sa
+                val py = y[a] + ux * hw[a] * sa + uy * hh[a] * ca
+                val qx = px - x[b]; val qy = py - y[b]
+                if (abs(qx * cb + qy * sb) <= hw[b] + 0.5f && abs(-qx * sb + qy * cb) <= hh[b] + 0.5f) {
+                    sx += px; sy += py; cnt++
+                }
+            }
+        }
+        corners(i, j, ci, si, cj, sj)
+        corners(j, i, cj, sj, ci, si)
+        val cpx = if (cnt > 0) sx / cnt else (x[i] + x[j]) * 0.5f
+        val cpy = if (cnt > 0) sy / cnt else (y[i] + y[j]) * 0.5f
+        boxContact(i, j, bnx, bny, best, cpx, cpy)
+    }
+
+    private fun boxContact(i: Int, j: Int, nx: Float, ny: Float, pen: Float, cpx: Float, cpy: Float) {
+        if (projecting || sleepEnabled) resolve(i, j, nx, ny, pen, 0f, 0f)
+        else resolvePoint(i, j, nx, ny, pen, cpx, cpy)
+    }
+
+    /** impuls w punkcie styku (cpx, cpy) z pełnym obrotem obu ciał – prostokąty się przechylają i obracają */
+    private fun resolvePoint(i: Int, j: Int, nx: Float, ny: Float, pen: Float, cpx: Float, cpy: Float) {
+        contacts[i]++; contacts[j]++
+        val imi = if (grabbed[i]) 0f else invM[i]
+        val imj = if (grabbed[j]) 0f else invM[j]
+        val ims = imi + imj
+        if (ims <= 0f) return
+        val corr = max(pen - 0.8f, 0f) * 0.6f / ims
+        x[i] -= nx * corr * imi; y[i] -= ny * corr * imi
+        x[j] += nx * corr * imj; y[j] += ny * corr * imj
+
+        val ii = if (rotation && !grabbed[i]) invI[i] else 0f
+        val ij = if (rotation && !grabbed[j]) invI[j] else 0f
+        val rix = cpx - x[i]; val riy = cpy - y[i]
+        val rjx = cpx - x[j]; val rjy = cpy - y[j]
+        val rvx = (vx[j] - av[j] * rjy) - (vx[i] - av[i] * riy)
+        val rvy = (vy[j] + av[j] * rjx) - (vy[i] + av[i] * rix)
+        val vn = rvx * nx + rvy * ny
+        if (vn >= 0f) return
+        if (-vn > impactMin && !grabbed[i] && !grabbed[j] && -vn > impactMax) impactMax = -vn
+        val rni = rix * ny - riy * nx
+        val rnj = rjx * ny - rjy * nx
+        val e = if (-vn > restThreshold * 0.5f) bodyRestitution else 0f
+        val jn = -(1f + e) * vn / (ims + ii * rni * rni + ij * rnj * rnj)
+        val tX = -ny
+        val tY = nx
+        val vt = rvx * tX + rvy * tY
+        val rti = rix * tY - riy * tX
+        val rtj = rjx * tY - rjy * tX
+        val maxF = friction * jn
+        val jt = (-vt / (ims + ii * rti * rti + ij * rtj * rtj)).coerceIn(-maxF, maxF)
+        val px = jn * nx + jt * tX
+        val py = jn * ny + jt * tY
+        vx[i] -= px * imi; vy[i] -= py * imi
+        vx[j] += px * imj; vy[j] += py * imj
+        av[i] -= ii * (rix * py - riy * px)
+        av[j] += ij * (rjx * py - rjy * px)
+    }
+
+    /**
+     * Impuls między i a j. n – normalna od i do j, pen – głębokość, ai/aj – ramię obrotu
+     * (promień dysku; 0 dla prostokąta).
+     */
+    private fun resolve(i: Int, j: Int, nx: Float, ny: Float, pen: Float, ai: Float, aj: Float) {
+        var si = sleepy(i)
+        var sj = sleepy(j)
+        if (si && sj) {
+            // dwa śpiące: sztywny stos, nic do liczenia
+            contacts[i]++; contacts[j]++
+            noteSupport(i, nx, ny); noteSupport(j, -nx, -ny)
+            return
+        }
+        if (si || sj) {
+            // żywe uderza w śpiące: mocne potrącenie, złapanie albo głębokie wejście budzą; słabe – śpiące jest skałą
+            val vn0 = (vx[j] - vx[i]) * nx + (vy[j] - vy[i]) * ny
+            val awake = if (si) j else i
+            if (-vn0 > wakeSpeed || grabbed[awake] || pen > 3f) {
+                if (si) { wakeBody(i); si = false } else { wakeBody(j); sj = false }
+            }
+        }
+        val imi = if (grabbed[i] || si) 0f else invM[i]
+        val imj = if (grabbed[j] || sj) 0f else invM[j]
+        val ims = imi + imj
+        if (ims <= 0f) return
+
+        if (projecting) {
+            // twarde rozsunięcie: niższe ciało (dalej wzdłuż grawitacji) jest podporą
+            var wi = imi
+            var wj = imj
+            if (asymSupport && gx * gx + gy * gy > 1f) {
+                val di = x[i] * gx + y[i] * gy
+                val dj = x[j] * gx + y[j] * gy
+                val g = sqrt(gx * gx + gy * gy)
+                val eps = 0.25f * g
+                if (di > dj + eps && wj > 0f) wi = 0f
+                else if (dj > di + eps && wi > 0f) wj = 0f
+            }
+            val ws = wi + wj
+            if (ws <= 0f) return
+            // usuń prędkość skierowaną w podporę (także przy styku w granicach luzu): zablokowany stos zbiera
+            // z grawitacji prędkość w dół, która niewidocznie co krok wciska ikony jedna w drugą i nie daje im zasnąć
+            if (killApproach) {
+                val rvn = (vx[j] - vx[i]) * nx + (vy[j] - vy[i]) * ny
+                if (rvn < 0f) {
+                    val jn = -rvn / ws
+                    vx[i] -= nx * jn * wi; vy[i] -= ny * jn * wi
+                    vx[j] += nx * jn * wj; vy[j] += ny * jn * wj
+                }
+            }
+            val p = pen - 0.5f
+            if (p <= 0f) return
+            x[i] -= nx * p * wi / ws; y[i] -= ny * p * wi / ws
+            x[j] += nx * p * wj / ws; y[j] += ny * p * wj / ws
+            return
+        }
+
+        contacts[i]++; contacts[j]++
+        noteSupport(i, nx, ny); noteSupport(j, -nx, -ny)
+        val corr = max(pen - 0.8f, 0f) * 0.6f / ims
+        x[i] -= nx * corr * imi; y[i] -= ny * corr * imi
+        x[j] += nx * corr * imj; y[j] += ny * corr * imj
+
+        val rvx = vx[j] - vx[i]
+        val rvy = vy[j] - vy[i]
+        val vn = rvx * nx + rvy * ny
+        if (vn >= 0f) return
+        if (-vn > impactMin && !grabbed[i] && !grabbed[j] && -vn > impactMax) impactMax = -vn
+        // między ikonami próg odbicia niższy – przy słabej grawitacji zderzenia są wolne, a mają być sprężyste
+        val e = if (-vn > restThreshold * 0.5f) bodyRestitution else 0f
+        val jn = -(1f + e) * vn / ims
+
+        val tX = -ny
+        val tY = nx
+        val iIi = if (rotation && !grabbed[i] && ai > 0f) 2f * invM[i] / (ai * ai) else 0f
+        val iIj = if (rotation && !grabbed[j] && aj > 0f) 2f * invM[j] / (aj * aj) else 0f
+        val vt = rvx * tX + rvy * tY - av[j] * aj - av[i] * ai
+        val k = ims + iIi * ai * ai + iIj * aj * aj
+        val maxF = friction * jn
+        val jt = (-vt / k).coerceIn(-maxF, maxF)
+
+        val px = jn * nx + jt * tX
+        val py = jn * ny + jt * tY
+        vx[i] -= px * imi; vy[i] -= py * imi
+        vx[j] += px * imj; vy[j] += py * imj
+        av[i] -= iIi * ai * jt
+        av[j] -= iIj * aj * jt
+    }
+
+    // ---------------------------------------------------------------- ściany
+
+    private fun solveBounds() {
+        val rc = cornerRadius
+        for (i in 0 until n) {
+            if (grabbed[i]) {
+                // wiszący na palcu: bez wpychania środka w ekran (to szarpało i wyrywało go spod palca)
+                if (!pinned[i]) clampBody(i)
+                continue
+            }
+            if (isBox(i) && !(sleepEnabled && asleep[i])) {
+                boxWalls(i)
+                continue
+            }
+            val ax = ex(i)
+            val ay = ey(i)
+            val arm = if (isBox(i)) 0f else r[i]
+            if (!isBox(i) && rc > r[i]) corner(i, rc)
+            val minX = left + ax; val maxX = max(minX, right - ax)
+            val minY = top + ay; val maxY = max(minY, bottom - ay)
+            if (sleepEnabled && asleep[i]) {
+                // śpiące przy ścianie: tylko styk (podparcie), bez ruchu
+                if (x[i] < minX + 1.5f) { contacts[i]++; noteSupport(i, -1f, 0f) }
+                if (x[i] > maxX - 1.5f) { contacts[i]++; noteSupport(i, 1f, 0f) }
+                if (y[i] < minY + 1.5f) { contacts[i]++; noteSupport(i, 0f, -1f) }
+                if (y[i] > maxY - 1.5f) { contacts[i]++; noteSupport(i, 0f, 1f) }
+                continue
+            }
+            if (x[i] < minX) wall(i, 1f, 0f, minX - x[i], arm)
+            if (x[i] > maxX) wall(i, -1f, 0f, x[i] - maxX, arm)
+            if (y[i] < minY) wall(i, 0f, 1f, minY - y[i], arm)
+            if (y[i] > maxY) wall(i, 0f, -1f, y[i] - maxY, arm)
+        }
+    }
+
+    /** ściany dla (obróconego) prostokąta: styk w każdym rogu, który wyszedł poza kosz */
+    private fun boxWalls(i: Int) {
+        for (k in 0 until 4) {
+            val c = cos(ang[i]); val s = sin(ang[i])
+            val ux = if (k and 1 == 0) -1f else 1f
+            val uy = if (k < 2) -1f else 1f
+            val cx = x[i] + ux * hw[i] * c - uy * hh[i] * s
+            val cy = y[i] + ux * hw[i] * s + uy * hh[i] * c
+            if (cx < left) wallPoint(i, 1f, 0f, left - cx, cx, cy)
+            else if (cx > right) wallPoint(i, -1f, 0f, cx - right, cx, cy)
+            if (cy < top) wallPoint(i, 0f, 1f, top - cy, cx, cy)
+            else if (cy > bottom) wallPoint(i, 0f, -1f, cy - bottom, cx, cy)
+        }
+        // obrys większy niż kosz (np. ogromny widżet) – przynajmniej środek w środku
+        clampBody(i)
+    }
+
+    private fun wallPoint(i: Int, nx: Float, ny: Float, pen: Float, cpx: Float, cpy: Float) {
+        x[i] += nx * pen
+        y[i] += ny * pen
+        contacts[i]++
+        noteSupport(i, -nx, -ny)
+        val im = invM[i]
+        val ii = if (rotation) invI[i] else 0f
+        val rx = cpx - x[i]
+        val ry = cpy - y[i]
+        val vcx = vx[i] - av[i] * ry
+        val vcy = vy[i] + av[i] * rx
+        val vn = vcx * nx + vcy * ny
+        if (vn >= 0f) return
+        if (-vn > impactMin && -vn > impactMax) impactMax = -vn
+        val e = if (-vn > restThreshold) restitution else 0f
+        val rn = rx * ny - ry * nx
+        val jn = -(1f + e) * vn / (im + ii * rn * rn)
+        val tX = -ny
+        val tY = nx
+        val vt = vcx * tX + vcy * tY
+        val rt = rx * tY - ry * tX
+        val maxF = friction * 0.5f * jn
+        val jt = (-vt / (im + ii * rt * rt)).coerceIn(-maxF, maxF)
+        val px = jn * nx + jt * tX
+        val py = jn * ny + jt * tY
+        vx[i] += px * im; vy[i] += py * im
+        av[i] += ii * (rx * py - ry * px)
+    }
+
+    private fun corner(i: Int, rc: Float) {
+        val px = x[i]
+        val py = y[i]
+        val ccx = when {
+            px < rc -> rc
+            px > screenW - rc -> screenW - rc
+            else -> return
+        }
+        val ccy = when {
+            py < rc -> rc
+            py > screenH - rc -> screenH - rc
+            else -> return
+        }
+        val dx = px - ccx
+        val dy = py - ccy
+        val d = sqrt(dx * dx + dy * dy)
+        val lim = rc - r[i]
+        if (d > lim && d > 1e-3f) wall(i, -dx / d, -dy / d, d - lim, r[i])
+    }
+
+    private fun wall(i: Int, nx: Float, ny: Float, pen: Float, arm: Float) {
+        x[i] += nx * pen
+        y[i] += ny * pen
+        contacts[i]++
+        noteSupport(i, -nx, -ny)
+        val vn = vx[i] * nx + vy[i] * ny
+        if (vn >= 0f) return
+        if (-vn > impactMin && -vn > impactMax) impactMax = -vn
+        val e = if (-vn > restThreshold) restitution else 0f
+        val jn = -(1f + e) * vn
+        val tX = -ny
+        val tY = nx
+        val iI = if (rotation && arm > 0f) 2f / (arm * arm) else 0f
+        val vt = vx[i] * tX + vy[i] * tY - av[i] * arm
+        val k = 1f + iI * arm * arm
+        // ściany są śliskie: napór stosu dociskał ikony do boku, a tarcie trzymało je w słupku nad stosem
+        val maxF = friction * 0.12f * jn
+        val jt = (-vt / k).coerceIn(-maxF, maxF)
+        vx[i] += jn * nx + jt * tX
+        vy[i] += jn * ny + jt * tY
+        av[i] -= iI * arm * jt
+    }
+}

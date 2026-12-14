@@ -1,0 +1,559 @@
+package pl.gravity.launcher
+
+import android.animation.ValueAnimator
+import android.appwidget.AppWidgetHostView
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
+import android.os.Bundle
+import android.util.SizeF
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
+import android.view.VelocityTracker
+import android.view.View
+import android.view.ViewConfiguration
+import android.view.ViewGroup
+import android.view.animation.OvershootInterpolator
+import kotlin.math.floor
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.roundToInt
+
+/**
+ * Jedna strona pulpitu: siatka cols × rows z ikonami i widżetami.
+ * W trybie grawitacji elementy odklejają się od siatki i są ciałami w [Simulation]
+ * (ikony = dyski, widżety = prostokąty); po wyłączeniu wracają sprężyście na miejsce.
+ */
+class HomePage(ctx: Context, private val host: Host) : ViewGroup(ctx), Simulation.Listener {
+
+    interface Host {
+        val cols: Int
+        val rows: Int
+        fun onItemTap(page: HomePage, item: HomeItem, view: View)
+        fun onItemLongPress(page: HomePage, item: HomeItem, view: View, rawX: Float, rawY: Float)
+        fun onDragMove(rawX: Float, rawY: Float)
+        fun onDragEnd(rawX: Float, rawY: Float, cancelled: Boolean)
+        fun onEmptyLongPress(page: HomePage)
+        /** dwa szybkie dotknięcia pustego miejsca (blokada ekranu) */
+        fun onEmptyDoubleTap(page: HomePage)
+    }
+
+    val items = ArrayList<HomeItem>()
+    val itemViews = ArrayList<View>()
+    var showHint = false
+        set(v) {
+            field = v; invalidate()
+        }
+    var dropHint: RectF? = null
+        set(v) {
+            field = v; invalidate()
+        }
+
+    private var sim: Simulation? = null
+    val inGravity get() = sim != null
+    private var returnAnim: ValueAnimator? = null
+    private val density = resources.displayMetrics.density
+    private val widgetPad = (4 * density).roundToInt()
+
+    private val hintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xCCFFFFFF.toInt()
+        textAlign = Paint.Align.CENTER
+        textSize = 14f * density
+        setShadowLayer(3f * density, 0f, density, 0x99000000.toInt())
+    }
+    private val dropFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x33FFFFFF }
+    private val dropStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xAAFFFFFF.toInt(); style = Paint.Style.STROKE; strokeWidth = 1.5f * density
+    }
+
+    init {
+        setWillNotDraw(false)
+        clipChildren = false
+        clipToPadding = false
+    }
+
+    fun bind(list: List<Pair<HomeItem, View>>) {
+        exitGravity(false)
+        removeAllViews()
+        items.clear()
+        itemViews.clear()
+        for ((item, v) in list) {
+            (v.parent as? ViewGroup)?.removeView(v)
+            v.translationX = 0f; v.translationY = 0f; v.rotation = 0f; v.alpha = 1f
+            v.scaleX = 1f; v.scaleY = 1f
+            items += item
+            itemViews += v
+            addView(v)
+        }
+        requestLayout()
+        invalidate()
+    }
+
+    val cellW get() = (if (width > 0) width else measuredWidth).toFloat() / host.cols
+    val cellH get() = (if (height > 0) height else measuredHeight).toFloat() / host.rows
+
+    fun cellRect(x: Int, y: Int, sx: Int, sy: Int) =
+        RectF(x * cellW, y * cellH, (x + sx) * cellW, (y + sy) * cellH)
+
+    fun cellAt(lx: Float, ly: Float) = intArrayOf(
+        floor(lx / cellW).toInt().coerceIn(0, host.cols - 1),
+        floor(ly / cellH).toInt().coerceIn(0, host.rows - 1),
+    )
+
+    private fun rectFor(i: Int): RectF {
+        val it = items[i]
+        val r = cellRect(it.x, it.y, it.spanX, it.spanY)
+        if (it.type == HomeItem.WIDGET) {
+            // marginesy widżetu jak w HyperOS (zmierzone na POCO)
+            r.left += cellW * 0.2f
+            r.right -= cellW * 0.25f
+            r.top += cellH * 0.07f
+            r.bottom -= cellH * 0.25f
+        } else if (it.isWidget) r.inset(widgetPad.toFloat(), widgetPad.toFloat())
+        return r
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val w = MeasureSpec.getSize(widthMeasureSpec)
+        val h = MeasureSpec.getSize(heightMeasureSpec)
+        setMeasuredDimension(w, h)
+        if (w == 0 || h == 0) return
+        for ((i, v) in itemViews.withIndex()) {
+            val rc = rectFor(i)
+            v.measure(
+                MeasureSpec.makeMeasureSpec(max(1, rc.width().toInt()), MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(max(1, rc.height().toInt()), MeasureSpec.EXACTLY),
+            )
+        }
+    }
+
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        for ((i, v) in itemViews.withIndex()) {
+            val rc = rectFor(i)
+            v.layout(rc.left.toInt(), rc.top.toInt(), rc.left.toInt() + v.measuredWidth, rc.top.toInt() + v.measuredHeight)
+            if (v is AppWidgetHostView) {
+                val key = "${v.measuredWidth}x${v.measuredHeight}"
+                // pomijamy chwilowe, zbyt małe pomiary (np. zanim pulpit dostał rozmiar) – inaczej widżet
+                // wybierał najmniejszy układ i rysował się za mały w normalnej ramce
+                if (v.measuredWidth > cellW * 0.5f && v.measuredHeight > cellH * 0.3f && v.getTag(R.id.tag_widget_size) != key) {
+                    v.setTag(R.id.tag_widget_size, key)
+                    val wDp = v.measuredWidth / density
+                    val hDp = v.measuredHeight / density
+                    post {
+                        runCatching {
+                            if (android.os.Build.VERSION.SDK_INT >= 31) v.updateAppWidgetSize(Bundle(), listOf(SizeF(wDp, hDp)))
+                            else @Suppress("DEPRECATION") v.updateAppWidgetSize(null, wDp.toInt(), hDp.toInt(), wDp.toInt(), hDp.toInt())
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    override fun dispatchDraw(canvas: Canvas) {
+        dropHint?.let {
+            val rr = 18f * density
+            canvas.drawRoundRect(it, rr, rr, dropFill)
+            canvas.drawRoundRect(it, rr, rr, dropStroke)
+        }
+        if (showHint && items.isEmpty()) {
+            val cy = height * 0.42f
+            canvas.drawText(context.tr("Long-press an empty spot", "Przytrzymaj puste miejsce,"), width / 2f, cy, hintPaint)
+            canvas.drawText(context.tr("to add apps or widgets", "aby dodać aplikacje lub widżety"), width / 2f, cy + 20f * density, hintPaint)
+            canvas.drawText(context.tr("Swipe up – all apps", "Przesuń w górę – wszystkie aplikacje"), width / 2f, cy + 48f * density, hintPaint)
+        }
+        super.dispatchDraw(canvas)
+    }
+
+    private fun indexAt(lx: Float, ly: Float): Int {
+        for (i in items.indices.reversed()) if (rectFor(i).contains(lx, ly)) return i
+        return -1
+    }
+
+    fun isWidgetAt(lx: Float, ly: Float): Boolean {
+        if (inGravity) return false
+        val i = indexAt(lx, ly)
+        return i >= 0 && items[i].isWidget
+    }
+
+    // ================================================================== dotyk – zwykły pulpit
+
+    private val slop = ViewConfiguration.get(ctx).scaledTouchSlop.toFloat()
+    private val maxFling = ViewConfiguration.get(ctx).scaledMaximumFlingVelocity.toFloat()
+    private val longMs = ViewConfiguration.getLongPressTimeout().toLong()
+    private var downIndex = -1
+    private var downX = 0f
+    private var downY = 0f
+    private var lastRawX = 0f
+    private var lastRawY = 0f
+    private var moved = false
+    private var longFired = false
+    private var dragging = false
+    private var widgetDown = false
+
+    private val longPress = Runnable {
+        longFired = true
+        Haptics.tick(context)
+        if (downIndex in items.indices) {
+            dragging = true
+            parent?.requestDisallowInterceptTouchEvent(true)
+            host.onItemLongPress(this, items[downIndex], itemViews[downIndex], lastRawX, lastRawY)
+        } else {
+            host.onEmptyLongPress(this)
+        }
+    }
+
+    override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
+        if (inGravity) {
+            // w trybie grawitacji przejmujemy dotyk z widżetów – da się je łapać i rzucać
+            if (e.actionMasked == MotionEvent.ACTION_DOWN) return (sim?.world?.hit(e.x, e.y) ?: -1) >= 0
+            return false
+        }
+        lastRawX = e.rawX
+        lastRawY = e.rawY
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                val i = indexAt(e.x, e.y)
+                widgetDown = i >= 0 && items[i].isWidget
+                if (widgetDown) {
+                    // widżet sam obsługuje dotyk – my tylko pilnujemy przytrzymania
+                    downIndex = i
+                    downX = e.x; downY = e.y
+                    moved = false; longFired = false; dragging = false
+                    postDelayed(longPress, longMs)
+                }
+                return false
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (widgetDown && !moved && hypot(e.x - downX, e.y - downY) > slop) {
+                    moved = true
+                    if (!longFired) removeCallbacks(longPress)
+                }
+                if (dragging) {
+                    host.onDragMove(e.rawX, e.rawY)
+                    return true
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (widgetDown) {
+                    removeCallbacks(longPress)
+                    if (dragging) {
+                        dragging = false
+                        host.onDragEnd(e.rawX, e.rawY, e.actionMasked == MotionEvent.ACTION_CANCEL)
+                        widgetDown = false
+                        return true
+                    }
+                }
+                widgetDown = false
+            }
+        }
+        return false
+    }
+
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (inGravity) return gravityTouch(e)
+        lastRawX = e.rawX
+        lastRawY = e.rawY
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downIndex = indexAt(e.x, e.y)
+                downX = e.x; downY = e.y
+                widgetDown = false
+                moved = false; longFired = false; dragging = false
+                postDelayed(longPress, longMs)
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (dragging) host.onDragMove(e.rawX, e.rawY)
+                else if (!moved && hypot(e.x - downX, e.y - downY) > slop) {
+                    moved = true
+                    removeCallbacks(longPress)
+                }
+            }
+            MotionEvent.ACTION_UP -> {
+                removeCallbacks(longPress)
+                if (dragging) host.onDragEnd(e.rawX, e.rawY, false)
+                else if (!moved && !longFired && downIndex in items.indices && !items[downIndex].isWidget) {
+                    host.onItemTap(this, items[downIndex], itemViews[downIndex])
+                } else if (!moved && !longFired && downIndex !in items.indices) {
+                    emptyTap(e.x, e.y, e.eventTime)
+                }
+                dragging = false
+                widgetDown = false
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                removeCallbacks(longPress)
+                if (dragging) host.onDragEnd(e.rawX, e.rawY, true)
+                dragging = false
+                widgetDown = false
+            }
+        }
+        return true
+    }
+
+    // ================================================================== tryb grawitacji
+
+    fun enterGravity(s: Simulation) {
+        returnAnim?.cancel()
+        returnAnim = null
+        sim = s
+        val w = s.world
+        w.allocate(items.size)
+        w.left = 0f; w.top = 0f
+        w.right = width.toFloat(); w.bottom = height.toFloat()
+        w.screenW = width.toFloat(); w.screenH = height.toFloat()
+        w.cornerRadius = 0f
+        var refR = 40f * density
+        for (i in items.indices) {
+            val v = itemViews[i]
+            w.x[i] = v.left + v.width / 2f + v.translationX
+            w.y[i] = v.top + v.height / 2f + v.translationY
+            w.ang[i] = Math.toRadians(v.rotation.toDouble()).toFloat()
+            if (v is IconView) {
+                w.r[i] = v.bodyRadius
+                refR = v.bodyRadius
+            } else {
+                w.hw[i] = v.width / 2f
+                w.hh[i] = v.height / 2f
+                w.r[i] = hypot(w.hw[i], w.hh[i])
+            }
+        }
+        w.computeMasses(refR)
+        w.clampAll()
+        s.listener = this
+        s.resetSleepCheck()
+        s.wake()
+    }
+
+    /** odłącz od fizyki, ale zostaw ikony tam, gdzie leżą (np. przy przejściu na inny pulpit) */
+    fun detachGravity() {
+        val s = sim ?: return
+        if (s.listener === this) s.listener = null
+        sim = null
+        releaseAllGrabs(s)
+    }
+
+    /** przesunięcia elementów względem siatki: [tx, ty, obrót] (null = leży na siatce) */
+    fun offsetOf(i: Int): FloatArray? {
+        val v = itemViews.getOrNull(i) ?: return null
+        if (v.translationX == 0f && v.translationY == 0f && v.rotation == 0f) return null
+        return floatArrayOf(v.translationX, v.translationY, v.rotation)
+    }
+
+    fun applyOffset(i: Int, o: FloatArray) {
+        val v = itemViews.getOrNull(i) ?: return
+        v.translationX = o[0]; v.translationY = o[1]; v.rotation = o[2]
+    }
+
+    fun exitGravity(animate: Boolean) {
+        val s = sim
+        if (s != null) {
+            if (s.listener === this) s.listener = null
+            sim = null
+            releaseAllGrabs(s)
+        }
+        if (!animate) {
+            for (v in itemViews) {
+                v.translationX = 0f; v.translationY = 0f; v.rotation = 0f
+            }
+            return
+        }
+        val tx0 = FloatArray(itemViews.size) { itemViews[it].translationX }
+        val ty0 = FloatArray(itemViews.size) { itemViews[it].translationY }
+        val r0 = FloatArray(itemViews.size) {
+            var r = itemViews[it].rotation % 360f
+            if (r > 180f) r -= 360f
+            if (r < -180f) r += 360f
+            r
+        }
+        returnAnim = ValueAnimator.ofFloat(1f, 0f).apply {
+            duration = 520
+            interpolator = OvershootInterpolator(1.2f)
+            addUpdateListener { a ->
+                val f = a.animatedValue as Float
+                for ((i, v) in itemViews.withIndex()) {
+                    if (i >= tx0.size) break
+                    v.translationX = tx0[i] * f
+                    v.translationY = ty0[i] * f
+                    v.rotation = r0[i] * f
+                }
+            }
+            start()
+        }
+    }
+
+    override fun onSimFrame() {
+        val w = sim?.world ?: return
+        val n = minOf(w.n, itemViews.size)
+        for (i in 0 until n) {
+            val v = itemViews[i]
+            v.translationX = w.x[i] - (v.left + v.width / 2f)
+            v.translationY = w.y[i] - (v.top + v.height / 2f)
+            // ikony i widżety obracają się tak samo (widżety to obrócone prostokąty w fizyce)
+            v.rotation = Math.toDegrees(w.ang[i].toDouble()).toFloat()
+            if (v is IconView) {
+                val g = w.grabbed[i]
+                v.scaleX = if (g) 1.1f else 1f
+                v.scaleY = v.scaleX
+            }
+        }
+    }
+
+    private class Grab(val body: Int, val offX: Float, val offY: Float, val downX: Float, val downY: Float, val t: Long) {
+        var moved = false
+    }
+
+    private val grabs = HashMap<Int, Grab>()
+    private var tracker: VelocityTracker? = null
+
+    private fun releaseAllGrabs(s: Simulation) {
+        for (g in grabs.values) if (g.body < s.world.n) s.world.grabbed[g.body] = false
+        grabs.clear()
+        tracker?.recycle()
+        tracker = null
+    }
+
+    private var lastEmptyTap = 0L
+    private var lastEmptyX = 0f
+    private var lastEmptyY = 0f
+    private var emptyDownT = 0L
+
+    private fun emptyTap(x: Float, y: Float, t: Long) {
+        if (t - lastEmptyTap < 330 && hypot(x - lastEmptyX, y - lastEmptyY) < 90 * density) {
+            lastEmptyTap = 0L
+            host.onEmptyDoubleTap(this)
+        } else {
+            lastEmptyTap = t; lastEmptyX = x; lastEmptyY = y
+        }
+    }
+
+    private fun gravityTouch(e: MotionEvent): Boolean {
+        val s = sim ?: return false
+        val w = s.world
+        val vt = tracker ?: VelocityTracker.obtain().also { tracker = it }
+        vt.addMovement(e)
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                val idx = e.actionIndex
+                val px = e.getX(idx)
+                val py = e.getY(idx)
+                val i = w.hit(px, py)
+                if (e.actionMasked == MotionEvent.ACTION_DOWN) {
+                    emptyDownT = if (i < 0) e.eventTime else 0L
+                    downX = px; downY = py
+                    // przytrzymanie pustego miejsca także w trybie grawitacji: menu (dodaj aplikacje, widżet, tapeta…)
+                    if (i < 0) {
+                        downIndex = -1
+                        longFired = false
+                        postDelayed(longPress, longMs)
+                    }
+                } else removeCallbacks(longPress)
+                if (i >= 0 && !w.grabbed[i]) {
+                    if (w.isBox(i) && w.rotation) {
+                        // widżet wisi na palcu jak na gwoździu: punkt pod palcem idzie za nim, reszta się kołysze
+                        w.pin(i, px, py)
+                        grabs[e.getPointerId(idx)] = Grab(i, 0f, 0f, px, py, e.eventTime)
+                    } else {
+                        w.grabbed[i] = true
+                        w.tx[i] = w.x[i]; w.ty[i] = w.y[i]
+                        grabs[e.getPointerId(idx)] = Grab(i, px - w.x[i], py - w.y[i], px, py, e.eventTime)
+                    }
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                    s.wake()
+                }
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (emptyDownT > 0 && hypot(e.x - downX, e.y - downY) > slop) removeCallbacks(longPress)
+                for (k in 0 until e.pointerCount) {
+                    val g = grabs[e.getPointerId(k)] ?: continue
+                    val px = e.getX(k)
+                    val py = e.getY(k)
+                    if (!g.moved && hypot(px - g.downX, py - g.downY) > slop) g.moved = true
+                    if (g.moved && g.body < w.n) {
+                        w.tx[g.body] = px - g.offX
+                        w.ty[g.body] = py - g.offY
+                        s.wake()
+                    }
+                }
+            }
+            MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_UP -> {
+                removeCallbacks(longPress)
+                val id = e.getPointerId(e.actionIndex)
+                val g = grabs.remove(id)
+                if (g != null && g.body < w.n) {
+                    w.grabbed[g.body] = false
+                    if (!g.moved && e.eventTime - g.t < longMs) {
+                        if (g.body < items.size && items[g.body].isWidget) tapWidget(itemViews[g.body], g.downX, g.downY, g.t)
+                        else if (g.body < items.size) host.onItemTap(this, items[g.body], itemViews[g.body])
+                    } else if (g.moved && !w.pinned[g.body]) {
+                        vt.computeCurrentVelocity(1000, maxFling)
+                        w.vx[g.body] = vt.getXVelocity(id) * w.invM[g.body].coerceAtMost(1f).coerceAtLeast(0.35f)
+                        w.vy[g.body] = vt.getYVelocity(id) * w.invM[g.body].coerceAtMost(1f).coerceAtLeast(0.35f)
+                    }
+                    s.wake()
+                }
+                if (e.actionMasked == MotionEvent.ACTION_UP) {
+                    if (g == null && emptyDownT > 0 && e.eventTime - emptyDownT < 300 &&
+                        hypot(e.x - downX, e.y - downY) < slop
+                    ) emptyTap(e.x, e.y, e.eventTime)
+                    emptyDownT = 0L
+                    tracker?.recycle()
+                    tracker = null
+                }
+            }
+            MotionEvent.ACTION_CANCEL -> { removeCallbacks(longPress); releaseAllGrabs(s) }
+        }
+        return true
+    }
+
+    /**
+     * Krótkie stuknięcie w widżet w trybie grawitacji: dotyk przejęła fizyka, więc odtwarzamy go
+     * w układzie (obróconego) widżetu – przycisk pod palcem dostaje zwykłe kliknięcie.
+     */
+    private fun tapWidget(v: View, px: Float, py: Float, t0: Long) {
+        val inv = android.graphics.Matrix()
+        if (!v.matrix.invert(inv)) return
+        val p = floatArrayOf(px - v.left, py - v.top)
+        inv.mapPoints(p)
+        if (p[0] < 0f || p[1] < 0f || p[0] > v.width || p[1] > v.height) return
+        val now = android.os.SystemClock.uptimeMillis()
+        val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, p[0], p[1], 0)
+        v.dispatchTouchEvent(down)
+        down.recycle()
+        postDelayed({
+            val up = MotionEvent.obtain(now, android.os.SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, p[0], p[1], 0)
+            v.dispatchTouchEvent(up)
+            up.recycle()
+        }, 40)
+    }
+
+    // ================================================================== uszczypnięcie – edycja pulpitu
+    private var pinchStart = 0f
+    private var pinchFired = false
+
+    private fun pinchDist(e: MotionEvent) = if (e.pointerCount < 2) 0f else hypot(e.getX(0) - e.getX(1), e.getY(0) - e.getY(1))
+
+    override fun dispatchTouchEvent(e: MotionEvent): Boolean {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { pinchStart = 0f; pinchFired = false }
+            MotionEvent.ACTION_POINTER_DOWN -> if (e.pointerCount == 2) {
+                pinchStart = pinchDist(e)
+                removeCallbacks(longPress)
+            }
+            MotionEvent.ACTION_MOVE -> if (!pinchFired && pinchStart > 0f && e.pointerCount >= 2 && pinchDist(e) < pinchStart * 0.72f) {
+                // uszczypnięcie (dwa palce do siebie) – jak w HyperOS: menu edycji pulpitu
+                pinchFired = true
+                Haptics.tick(context)
+                sim?.let { releaseAllGrabs(it) }
+                val cancel = MotionEvent.obtain(e).apply { action = MotionEvent.ACTION_CANCEL }
+                super.dispatchTouchEvent(cancel)
+                cancel.recycle()
+                host.onEmptyLongPress(this)
+                return true
+            }
+        }
+        if (pinchFired) return true
+        return super.dispatchTouchEvent(e)
+    }
+}

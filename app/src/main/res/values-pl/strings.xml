@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_label">Gravity – ustawienia</string>
+    <string name="gesture_service_label">Gravity – gesty</string>
+    <string name="gesture_service_desc">Gesty nawigacji jak w HyperOS, gdy Gravity jest ekranem głównym: przeciągnij od lewej lub prawej krawędzi – wstecz; przesuń od dołu w górę – ekran główny; przesuń w górę i przytrzymaj – ostatnie aplikacje. Usługa nie odczytuje zawartości ekranu ani tego, co wpisujesz. Kładzie cienkie paski przy krawędziach, wywołuje wstecz/home/ostatnie i trzyma w pamięci tylko nazwy pakietów ostatnio używanych aplikacji – do listy ostatnich i żeby „wstecz” z ostatnich aplikacji wracało do tej, w której byłeś; ta lista nigdy nie jest zapisywana ani wysyłana. Na podglądy kart w ekranie ostatnich Gravity robi zrzut aplikacji, z której wychodzisz; podglądy są tylko w pamięci, nigdy nie są zapisywane ani wysyłane.</string>
+</resources>
