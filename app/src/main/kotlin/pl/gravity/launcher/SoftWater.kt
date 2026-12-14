@@ -52,6 +52,8 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
     private var bx1 = FloatArray(0); private var by1 = FloatArray(0)
     /** punkt dotyka ściany/widżetu w tym podkroku: normalna (do tarcia) */
     private var cnx = FloatArray(0); private var cny = FloatArray(0)
+    /** środki kropli z bieżącej iteracji (strona wypychania z przeszkód) */
+    private var ccx = FloatArray(0); private var ccy = FloatArray(0)
     private var touch = BooleanArray(0)
 
     private fun soft(i: Int) = !w.isBox(i)
@@ -78,6 +80,7 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
         lastX = FloatArray(c); lastY = FloatArray(c)
         lastVx = FloatArray(c); lastVy = FloatArray(c)
         bx0 = FloatArray(c); by0 = FloatArray(c); bx1 = FloatArray(c); by1 = FloatArray(c)
+        ccx = FloatArray(c); ccy = FloatArray(c)
         val pd = pending
         pending = null
         for (i in 0 until c) {
@@ -117,8 +120,18 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
     private fun healthy(i: Int): Boolean {
         val b = i * K
         for (k in 0 until K) if (px[b + k].isNaN() || py[b + k].isNaN() || px[b + k].isInfinite() || py[b + k].isInfinite()) return false
-        val a = abs(area(b))
-        return a > area0[i] * 0.3f && a < area0[i] * 3f
+        // pole ze znakiem: odwrócona („na lewą stronę”) kropla ma ujemne – więzy pola pompowałyby ją bez końca
+        val a = area(b)
+        if (!(a > area0[i] * 0.3f && a < area0[i] * 3f)) return false
+        var cx = 0f; var cy = 0f
+        for (k in 0 until K) { cx += px[b + k]; cy += py[b + k] }
+        cx /= K; cy /= K
+        val lim = w.r[i] * (MAX_REACH + 0.6f)
+        for (k in 0 until K) {
+            val dx = px[b + k] - cx; val dy = py[b + k] - cy
+            if (dx * dx + dy * dy > lim * lim) return false
+        }
+        return true
     }
 
     /** nowa kropla: elipsa o polu koła ikony, lekko rozlana wzdłuż grawitacji (nie „topnieje” od kuli) */
@@ -251,7 +264,7 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
             }
             // --- więzy
             repeat(ITERS) { it ->
-                for (i in 0 until n) if (soft(i)) { keepArea(i); spacing(i) }
+                for (i in 0 until n) if (soft(i)) { keepArea(i); spacing(i); reach(i) }
                 bounds()
                 for (i in 0 until n) if (soft(i)) walls(i)
                 for (i in 0 until n) if (soft(i)) boxes(i, h)
@@ -291,6 +304,7 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
     private fun keepArea(i: Int) {
         val b = i * K
         val a = area(b)
+        if (a <= 0f) return          // odwrócona – nie pompować (zdrowie kropli ją odbuduje)
         val c = a - area0[i]
         if (abs(c) < 1e-3f) return
         var g2 = 0f
@@ -310,7 +324,30 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
             gxs[k] = 0.5f * (py[b + kn] - py[b + kp])
             gys[k] = 0.5f * (px[b + kp] - px[b + kn])
         }
-        for (k in 0 until K) { px[b + k] += l * gxs[k]; py[b + k] += l * gys[k] }
+        // jedna poprawka przesuwa punkt najwyżej o ~1/4 promienia (bez gwałtownych skoków)
+        var mg = 0f
+        for (k in 0 until K) mg = max(mg, abs(l) * sqrt(gxs[k] * gxs[k] + gys[k] * gys[k]))
+        val cap = 0.25f * w.r[i]
+        val f = if (mg > cap) l * cap / mg else l
+        for (k in 0 until K) { px[b + k] += f * gxs[k]; py[b + k] += f * gys[k] }
+    }
+
+    /** kropla nie rozciąga się dalej niż [MAX_REACH] promieni od środka (punkty „zostawione” za przeszkodą wracają) */
+    private fun reach(i: Int) {
+        val b = i * K
+        var cx = 0f; var cy = 0f
+        for (k in 0 until K) { cx += px[b + k]; cy += py[b + k] }
+        cx /= K; cy /= K
+        ccx[i] = cx; ccy[i] = cy
+        val lim = w.r[i] * MAX_REACH
+        for (k in 0 until K) {
+            val dx = px[b + k] - cx; val dy = py[b + k] - cy
+            val d2 = dx * dx + dy * dy
+            if (d2 > lim * lim) {
+                val s = lim / sqrt(d2)
+                px[b + k] = cx + dx * s; py[b + k] = cy + dy * s
+            }
+        }
     }
 
     private val gxs = FloatArray(K)
@@ -407,11 +444,22 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
                 val dx = px[j] - ox; val dy = py[j] - oy
                 val lx = dx * c + dy * s
                 val ly = -dx * s + dy * c
-                val pxn = hw - abs(lx); val pyn = hh - abs(ly)
-                if (pxn <= 0f || pyn <= 0f) continue
-                val lnx: Float; val lny: Float; val pen: Float
-                if (pxn < pyn) { lnx = if (lx < 0f) -1f else 1f; lny = 0f; pen = pxn }
-                else { lnx = 0f; lny = if (ly < 0f) -1f else 1f; pen = pyn }
+                if (abs(lx) >= hw || abs(ly) >= hh) continue
+                // wyjście przez bok, po którego stronie leży reszta kropli (środek) – inaczej szybki widżet
+                // przepychał punkty na drugą stronę i kropla owijała się wokół niego, przekręcona
+                val cdx = ccx[i] - ox; val cdy = ccy[i] - oy
+                val clx = cdx * c + cdy * s
+                val cly = -cdx * s + cdy * c
+                var lnx = 0f; var lny = 0f; var pen = Float.MAX_VALUE
+                for (side in 0 until 4) {
+                    val sx = if (side == 0) 1f else if (side == 1) -1f else 0f
+                    val sy = if (side == 2) 1f else if (side == 3) -1f else 0f
+                    var d = if (sx != 0f) hw - sx * lx else hh - sy * ly
+                    // środek kropli wyraźnie po przeciwnej stronie tego boku → ten bok tylko w ostateczności
+                    val cs = if (sx != 0f) sx * clx - hw else sy * cly - hh
+                    if (cs < -0.5f * w.r[i]) d += 4f * (hw + hh)
+                    if (d < pen) { pen = d; lnx = sx; lny = sy }
+                }
                 val nx = lnx * c - lny * s
                 val ny = lnx * s + lny * c
                 val rn = dx * ny - dy * nx
@@ -493,7 +541,9 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
                 val l2 = ex * ex + ey * ey
                 val t = if (l2 < 1e-6f) 0f else (((x - ax) * ex + (y - ay) * ey) / l2).coerceIn(0f, 1f)
                 val cx = ax + ex * t; val cy = ay + ey * t
-                val d2 = (cx - x) * (cx - x) + (cy - y) * (cy - y)
+                var d2 = (cx - x) * (cx - x) + (cy - y) * (cy - y)
+                // krawędź po stronie własnej kropli – inaczej głęboki punkt przechodził na wylot i krople się splatały
+                if ((cx - x) * (ccx[a] - x) + (cy - y) * (ccy[a] - y) < -0.5f * w.r[a] * sqrt(d2)) d2 += 16f * w.r[o] * w.r[o]
                 if (d2 < best) { best = d2; bt = t; be = e0; qx0 = cx; qy0 = cy }
                 e0 = e
             }
@@ -544,6 +594,8 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
         private const val SUB = 3
         private const val ITERS = 4
         private const val SPACING = 0.3f
+        /** najdalej od środka, dokąd sięga kropla (promienie ikony) */
+        private const val MAX_REACH = 2.8f
         private const val SMOOTH_T = 0.05f
         private const val SMOOTH_N = 0.004f
         private const val FRICTION = 0.06f
