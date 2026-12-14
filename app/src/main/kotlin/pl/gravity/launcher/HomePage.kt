@@ -643,9 +643,9 @@ class HomePage(ctx: Context, private val host: Host) : ViewGroup(ctx), Simulatio
                     }
                     parent?.requestDisallowInterceptTouchEvent(true)
                     s.wake()
-                    // ikona aplikacji przytrzymana w miejscu → jej menu (także w trybie grawitacji)
+                    // ikona albo widżet przytrzymany w miejscu → jego menu (także w trybie grawitacji)
                     removeCallbacks(gravLongPress)
-                    if (e.actionMasked == MotionEvent.ACTION_DOWN && i < items.size && !items[i].isWidget) {
+                    if (e.actionMasked == MotionEvent.ACTION_DOWN && i < items.size) {
                         gravLongId = e.getPointerId(idx)
                         postDelayed(gravLongPress, longMs)
                     }
