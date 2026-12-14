@@ -23,18 +23,23 @@ import kotlin.math.roundToInt
 class SettingsActivity : Activity() {
 
     private lateinit var prefs: Prefs
-    private lateinit var col: LinearLayout
+    private lateinit var col: LinearLayout      // bieżąca karta sekcji
+    private lateinit var outer: LinearLayout    // kolumna strony (tytuł, nagłówki, karty)
+    private lateinit var scrollV: ScrollView
     private lateinit var setupBox: LinearLayout
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = Prefs(this)
+        Glass.setupWindow(this)
 
         val scroll = ScrollView(this)
+        scrollV = scroll
         col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(22), dp(12), dp(22), dp(36))
+            setPadding(dp(16), dp(12), dp(16), dp(36))
         }
+        outer = col
         scroll.addView(col)
         setContentView(scroll)
         scroll.setOnApplyWindowInsetsListener { v, insets ->
@@ -126,7 +131,7 @@ class SettingsActivity : Activity() {
         else if (prefs.gesturesSkipped && !GestureService.isOn(this)) button(tr("Set up gestures", "Skonfiguruj gesty")) {
             prefs.gesturesSkipped = false
             buildSetup()
-            (col.parent as? android.widget.ScrollView)?.smoothScrollTo(0, 0)
+            scrollV.smoothScrollTo(0, 0)
         }
         switch(tr("Gestures instead of 3 buttons", "Gesty zamiast 3 przycisków"), prefs.gestureNav) {
             prefs.gestureNav = it
@@ -198,7 +203,9 @@ class SettingsActivity : Activity() {
         val gesturesDone = gestures && usage && buttons
         if (home && (!offerGestures || gesturesDone)) return
         val main = col
+        val mainOuter = outer
         col = setupBox
+        outer = setupBox
         try {
             header(tr("Setup", "Konfiguracja"))
             fun step(done: Boolean, label: String, action: (() -> Unit)?) {
@@ -248,37 +255,36 @@ class SettingsActivity : Activity() {
             }
         } finally {
             col = main
+            outer = mainOuter
         }
     }
 
     private fun pct(v: Float) = "${(v * 100).roundToInt()}%"
 
     private fun title(text: String) {
-        col.addView(TextView(this).apply {
+        outer.addView(Glass.title(TextView(this)).apply {
             this.text = text
-            textSize = 28f
-            setTypeface(typeface, Typeface.BOLD)
-            setPadding(0, dp(16), 0, dp(8))
+            setPadding(dp(6), dp(20), 0, dp(4))
         })
     }
 
+    /** nagłówek sekcji nad nową szklaną kartą; kolejne elementy trafiają do tej karty */
     private fun header(text: String) {
-        col.addView(TextView(this).apply {
+        outer.addView(Glass.header(TextView(this)).apply {
             this.text = text
-            textSize = 15f
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(getColor(R.color.accent))
-            setPadding(0, dp(22), 0, dp(6))
+            setPadding(dp(8), dp(22), 0, dp(8))
         })
+        val card = Glass.card(this)
+        outer.addView(card)
+        col = card
     }
 
     private fun hint(text: String) {
-        col.addView(TextView(this).apply {
+        col.addView(Glass.body(TextView(this), dim = true).apply {
             this.text = text
             textSize = 13f
-            alpha = 0.75f
-            setLineSpacing(0f, 1.15f)
-            setPadding(0, dp(6), 0, dp(6))
+            setLineSpacing(0f, 1.2f)
+            setPadding(0, dp(8), 0, dp(8))
         })
     }
 
@@ -319,14 +325,14 @@ class SettingsActivity : Activity() {
         onStop: (() -> Unit)? = null, set: (Float) -> Unit,
     ) {
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val name = TextView(this).apply { text = label; textSize = 16f }
-        val valueTv = TextView(this).apply { textSize = 15f; gravity = Gravity.END; alpha = 0.75f }
+        val name = Glass.body(TextView(this)).apply { text = label; textSize = 15.5f }
+        val valueTv = Glass.body(TextView(this), dim = true).apply { textSize = 14f; gravity = Gravity.END }
         row.addView(name, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         row.addView(valueTv)
         row.setPadding(0, dp(10), 0, 0)
         col.addView(row)
         val start = (((value - min) / (max - min)) * 1000).roundToInt().coerceIn(0, 1000)
-        val sb = SeekBar(this)
+        val sb = Glass.seek(SeekBar(this))
         sb.max = 1000
         sb.progress = start
         valueTv.text = fmt(value)
@@ -346,9 +352,9 @@ class SettingsActivity : Activity() {
     }
 
     private fun switch(label: String, value: Boolean, set: (Boolean) -> Unit) {
-        col.addView(Switch(this).apply {
+        col.addView(Glass.switch(Switch(this)).apply {
             text = label
-            textSize = 16f
+            textSize = 15.5f
             isChecked = value
             setPadding(0, dp(12), 0, dp(12))
             setOnCheckedChangeListener { _, c -> set(c) }
@@ -356,12 +362,12 @@ class SettingsActivity : Activity() {
     }
 
     private fun button(label: String, onClick: () -> Unit) {
-        col.addView(Button(this).apply {
+        col.addView(Glass.button(Button(this)).apply {
             text = label
-            isAllCaps = false
             setOnClickListener { onClick() }
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            topMargin = dp(6)
+            topMargin = dp(8)
+            bottomMargin = dp(4)
         })
     }
 

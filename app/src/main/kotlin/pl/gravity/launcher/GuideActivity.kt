@@ -19,15 +19,18 @@ import android.widget.TextView
  */
 class GuideActivity : Activity() {
 
-    private lateinit var col: LinearLayout
+    private lateinit var col: LinearLayout      // bieżąca karta
+    private lateinit var outer: LinearLayout
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Glass.setupWindow(this)
         val scroll = ScrollView(this)
         col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(22), dp(12), dp(22), dp(36))
+            setPadding(dp(16), dp(12), dp(16), dp(36))
         }
+        outer = col
         scroll.addView(col)
         setContentView(scroll)
         scroll.setOnApplyWindowInsetsListener { v, insets ->
@@ -43,7 +46,8 @@ class GuideActivity : Activity() {
     }
 
     private fun build() {
-        col.removeAllViews()
+        outer.removeAllViews()
+        col = outer
         title(tr("Quick guide", "Szybka instrukcja"))
 
         header(tr("Start", "Na początek"))
@@ -134,35 +138,34 @@ class GuideActivity : Activity() {
         if (requestCode == REQ_HOME && resultCode != RESULT_OK && !isDefaultHome()) openHomeSettings()
     }
 
-    private fun title(t: String) = col.addView(TextView(this).apply {
+    private fun title(t: String) = outer.addView(Glass.title(TextView(this)).apply {
         text = t
-        textSize = 28f
-        setTypeface(typeface, Typeface.BOLD)
-        setPadding(0, dp(16), 0, dp(8))
+        setPadding(dp(6), dp(20), 0, dp(4))
     })
 
-    private fun header(t: String) = col.addView(TextView(this).apply {
-        text = t
-        textSize = 15f
-        setTypeface(typeface, Typeface.BOLD)
-        setTextColor(getColor(R.color.accent))
-        setPadding(0, dp(22), 0, dp(6))
-    })
+    /** nagłówek nad nową szklaną kartą; tekst i przyciski trafiają do tej karty */
+    private fun header(t: String) {
+        outer.addView(Glass.header(TextView(this)).apply {
+            text = t
+            setPadding(dp(8), dp(22), 0, dp(8))
+        })
+        col = Glass.card(this).also { outer.addView(it) }
+    }
 
-    private fun text(t: String) = col.addView(TextView(this).apply {
+    private fun text(t: String) = col.addView(Glass.body(TextView(this), dim = true).apply {
         text = t
         textSize = 14f
-        setLineSpacing(0f, 1.2f)
-        setPadding(0, dp(4), 0, dp(4))
+        setLineSpacing(0f, 1.25f)
+        setPadding(0, dp(8), 0, dp(8))
     })
 
     private fun button(label: String, onClick: () -> Unit) {
-        col.addView(Button(this).apply {
+        col.addView(Glass.button(Button(this)).apply {
             text = label
-            isAllCaps = false
             setOnClickListener { onClick() }
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             topMargin = dp(8)
+            bottomMargin = dp(4)
         })
     }
 
