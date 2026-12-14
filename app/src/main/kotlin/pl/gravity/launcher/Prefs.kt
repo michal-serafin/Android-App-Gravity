@@ -45,7 +45,16 @@ class Prefs(ctx: Context) {
 
     /** ultra-żel: wodnistość (suwak testowy) */
     var wateriness: Float
-        get() = f("wateriness", 0.6f); set(v) = putF("wateriness", v)
+        get() {
+            // nowa skala suwaka: poprzednie 100% to teraz 60% (jednorazowe przeliczenie zapisanej wartości)
+            if (!sp.contains("wateriness_v2")) {
+                val old = f("wateriness", 1f)
+                sp.edit().putFloat("wateriness", old * 0.6f).putBoolean("wateriness_v2", true).apply()
+                return old * 0.6f
+            }
+            return f("wateriness", 0.6f)
+        }
+        set(v) = putF("wateriness", v)
 
     /** ultra-żel: ikony na pulpicie rozpływają się i leżą warstwami */
     var ultraGel: Boolean

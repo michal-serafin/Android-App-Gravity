@@ -32,8 +32,8 @@ class Slime(private val world: PhysicsWorld, private val density: Float) {
     var amount = 0.5f
     /** woda: 0 = gęsty żel, 1 = prawie woda (rozlewa się szerzej, miększa, dłużej faluje) */
     var wateriness = 0.6f
-    /** skala efektów: suwak 0…1 → 0…1.6 (dawne 100% to ok. 62% suwaka) */
-    private val wt get() = wateriness * 1.6f
+    /** skala efektów: suwak 0…1 → 0…2.67 (poprzednie 100% = 60% suwaka) */
+    private val wt get() = wateriness * (1.6f / 0.6f)
     var water = false
         set(v) {
             field = v
@@ -94,7 +94,7 @@ class Slime(private val world: PhysicsWorld, private val density: Float) {
         seed = FloatArray(c * K)
         // nowy świat (np. zmiana pulpitu): krople startują już rozlane, bez ponownego „topnienia” od kuli
         rest = FloatArray(c) { 1f }
-        flat = FloatArray(c) { 0.22f + 0.6f * wt }
+        flat = FloatArray(c) { min(1.6f, 0.22f + 0.6f * wt) }
         flatT = flat.copyOf()
         lying = BooleanArray(c) { true }
         splat = FloatArray(c); spX = FloatArray(c); spY = FloatArray(c) { 1f }
@@ -131,13 +131,13 @@ class Slime(private val world: PhysicsWorld, private val density: Float) {
         val ea = 1f + f                         // półoś w poprzek
         val eb = 1f / (1f + f)                  // półoś wzdłuż grawitacji
         val re = rest[i]
-        val spl = splat[i] * (0.55f + 0.45f * wt)       // do ~1.3 przy największej wodnistości: proporcje ~5:1
+        val spl = splat[i] * min(1.5f, 0.55f + 0.45f * wt)   // placek: przy dużej wodnistości proporcje do ~6:1
         // lot: kształt łezki – ogon z tyłu (przeciwnie do ruchu), przód okrągły; długość ogona rośnie z prędkością
         val vx = w.vx[i]; val vy = w.vy[i]
         val sp = hypot(vx, vy)
         // próg niski – przy słabej grawitacji pulpitu krople spadają wolno, a łezka ma być widać od razu
         val minSp = 110f * density
-        val tear = if (sp > minSp) min(1f, (sp - minSp) / (1100f * density)) * (0.4f + 0.3f * wt) * (1f - re) else 0f
+        val tear = if (sp > minSp) min(1f, (sp - minSp) / (1100f * density)) * min(1.1f, 0.4f + 0.3f * wt) * (1f - re) else 0f
         val mx = if (sp > 1e-3f) vx / sp else 0f
         val my = if (sp > 1e-3f) vy / sp else 0f
         var sum2 = 0f
@@ -315,7 +315,7 @@ class Slime(private val world: PhysicsWorld, private val density: Float) {
                 val ly = isLying(i, dt, strong, slow)
                 // oderwanie od podłoża szybko (łezka od razu), osiadanie wolniej
                 rest[i] += ((if (ly) 1f else 0f) - rest[i]) * min(1f, (if (ly) 3.5f else 9f) * dt)
-                val wf = 0.22f + 0.6f * wt              // spłaszczenie leżącej kropli
+                val wf = min(1.6f, 0.22f + 0.6f * wt)   // spłaszczenie leżącej kropli
                 val ft = if (w.grabbed[i]) 0.04f else 0.08f + (wf - 0.08f) * rest[i] * min(1f, g / (0.03f * gRef) + 0.3f)
                 flatT[i] = ft
                 flat[i] += (ft - flat[i]) * min(1f, (if (w.grabbed[i]) 9f else 2.8f) * dt)
@@ -339,7 +339,7 @@ class Slime(private val world: PhysicsWorld, private val density: Float) {
                     }
                 }
                 if (splat[i] > 0f) {
-                    splat[i] -= dt * (2.4f - 0.9f * wt)       // wodniste – placek trzyma się dłużej
+                    splat[i] -= dt * max(0.6f, 2.4f - 0.9f * wt)   // wodniste – placek trzyma się dłużej
                     if (splat[i] < 0.01f || w.grabbed[i]) splat[i] = 0f
                     any = true
                 }
