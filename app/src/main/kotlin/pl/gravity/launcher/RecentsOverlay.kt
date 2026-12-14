@@ -448,11 +448,17 @@ class RecentsOverlay(private val svc: GestureService) {
             zoomToFull(first) { finish(false) }
             for (it in items) if (it !== first) it.view.animate().alpha(0f).setDuration(160).start()
         } else {
-            // pulpit uruchamiany od razu pod nakładką – po jej zniknięciu już jest (bez lagu i bez ducha aplikacji)
-            if (home) host.onClosed(true)
+            // pulpit uruchamiany od razu pod nakładką; tło nakładki znika dopiero, gdy pulpit jest narysowany –
+            // inaczej przez chwilę prześwitywała zamknięta aplikacja (duch)
             for (it in items) it.view.animate().alpha(0f).translationY(40 * d).setDuration(170).start()
             clearBtn?.animate()?.alpha(0f)?.setDuration(150)?.start()
-            setDim(0f, 180) { finish(false) }
+            if (home && fromPkg != null) {
+                host.awaitShown(svc.packageName) { setDim(0f, 180) { finish(false) } }
+                host.onClosed(true)
+            } else {
+                if (home) host.onClosed(true)
+                setDim(0f, 180) { finish(false) }
+            }
         }
     }
 
@@ -564,8 +570,14 @@ class RecentsOverlay(private val svc: GestureService) {
         clearBtn?.animate()?.rotation(180f)?.alpha(0f)?.setDuration(260)?.start()
         root?.postDelayed({
             host.onClearAll(pkgs)
-            host.onClosed(true)
-            setDim(0f, 150) { finish(false) }
+            if (fromPkg != null) {
+                host.awaitShown(svc.packageName) { setDim(0f, 150) { finish(false) } }
+                host.onClosed(true)
+            } else {
+                // otwarte z pulpitu: pulpit już jest pod spodem, nie ma na co czekać
+                host.onClosed(true)
+                setDim(0f, 150) { finish(false) }
+            }
         }, 200L + 25L * min(items.size, 8))
     }
 

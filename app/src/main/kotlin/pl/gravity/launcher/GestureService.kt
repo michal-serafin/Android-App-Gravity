@@ -93,7 +93,8 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
         val cls = event.className?.toString().orEmpty()
         // okno aplikacji uruchomionej z ostatnich już jest, ale zdarzenie przychodzi zanim się narysuje
         // (zwłaszcza zimny start) – daj mu ~10 klatek, inaczej spod nakładki prześwituje poprzednia aplikacja
-        if (shownPkg != null && pkg == shownPkg && !shownSeen) {
+        // pulpit (własny pakiet) liczy się tylko jako okno MainActivity – nie nasze nakładki
+        if (shownPkg != null && pkg == shownPkg && !shownSeen && (pkg != packageName || cls.endsWith(".MainActivity"))) {
             shownSeen = true
             handler.postDelayed({ fireShown() }, 140)
         }
