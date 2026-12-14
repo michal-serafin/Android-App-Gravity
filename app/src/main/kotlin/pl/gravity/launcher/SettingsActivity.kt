@@ -91,6 +91,11 @@ class SettingsActivity : Activity() {
             "Icons squash when they hit something and stretch in fast flight. From 50% you can also stretch an icon with two fingers. 0% = rigid.",
             "Ikony spłaszczają się przy uderzeniu i wydłużają w szybkim locie. Od 50% można też rozciągnąć ikonę dwoma palcami. 0% = sztywne.",
         ))
+        switch(tr("Ultra-gel (icons melt into a pile)", "Ultra-żel (ikony rozpływają się w stos)"), prefs.ultraGel) { prefs.ultraGel = it }
+        hint(tr(
+            "Home screen: lying icons slowly melt flat under gravity, the lower ones more, and settle in layers. Touch and collisions follow the melted shape.",
+            "Pulpit: leżące ikony powoli rozpływają się pod grawitacją, dolne bardziej, i układają się warstwami. Dotyk i zderzenia liczą rozpłynięty kształt.",
+        ))
         switch(tr("Icons rotate", "Obracanie się ikon"), prefs.rotation) { prefs.rotation = it }
         switch(tr("Gravity button on home screen", "Przycisk grawitacji na pulpicie"), prefs.showGravityButton) { prefs.showGravityButton = it }
         switch(tr("Reset icon positions when the screen locks", "Reset ułożenia ikon przy zablokowaniu ekranu"), prefs.autoGravity) { prefs.autoGravity = it }

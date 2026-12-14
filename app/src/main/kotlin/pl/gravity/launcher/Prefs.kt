@@ -43,6 +43,10 @@ class Prefs(ctx: Context) {
     var bounce: Float
         get() = f("bounce", 0.45f); set(v) = putF("bounce", v)
 
+    /** ultra-żel: ikony na pulpicie rozpływają się i leżą warstwami */
+    var ultraGel: Boolean
+        get() = b("ultra_gel", false); set(v) = putB("ultra_gel", v)
+
     /** motyw kart ostatnich aplikacji: [RECENTS_GRID], [RECENTS_JELLY], [RECENTS_SPIRAL] */
     var recentsStyle: Int
         get() = sp.getInt("recents_style", RECENTS_GRID); set(v) = sp.edit().putInt("recents_style", v).apply()

@@ -90,6 +90,37 @@ class PhysicsWorld {
     var hitNx = FloatArray(0)
     var hitNy = FloatArray(0)
 
+    /**
+     * Ultra-żel: dyski (ikony) są elipsami spłaszczonymi wzdłuż grawitacji – półoś w poprzek r·(1+f),
+     * wzdłuż r/(1+f) (pole bez zmian). [flat] ustawia Squish; zderzenia, ściany i dotyk liczą ten sam kształt.
+     */
+    var gel = false
+    var flat = FloatArray(0)
+    /** oś spłaszczenia (kierunek grawitacji, jednostkowy) */
+    var gux = 0f
+        private set
+    var guy = 1f
+        private set
+
+    private fun fl(i: Int) = if (gel && !isBox(i)) flat[i] else 0f
+
+    /** promień elipsy ciała [i] w kierunku (nx, ny) (jednostkowy); dla zwykłego dysku = r */
+    fun extent(i: Int, nx: Float, ny: Float): Float {
+        val f = fl(i)
+        if (f == 0f) return r[i]
+        val a = r[i] * (1f + f)
+        val b = r[i] / (1f + f)
+        val nu = nx * gux + ny * guy
+        val nt = -nx * guy + ny * gux
+        return sqrt(a * a * nt * nt + b * b * nu * nu)
+    }
+
+    /** największy promień (do wczesnego odrzucania par) */
+    private fun rMax(i: Int) = r[i] * (1f + fl(i))
+
+    /** ciało dotyka czegoś (ciała albo ściany) w ostatnim podkroku */
+    fun touching(i: Int) = i < contacts.size && contacts[i] > 0
+
     private fun noteHit(i: Int, v: Float, nx: Float, ny: Float) {
         if (v > hitV[i]) { hitV[i] = v; hitNx[i] = nx; hitNy[i] = ny }
     }
@@ -224,6 +255,7 @@ class PhysicsWorld {
         tx = FloatArray(count); ty = FloatArray(count)
         contacts = IntArray(count)
         hitV = FloatArray(count); hitNx = FloatArray(count); hitNy = FloatArray(count)
+        flat = FloatArray(count)
         asleep = BooleanArray(count)
         supL = BooleanArray(count)
         supR = BooleanArray(count)
@@ -298,7 +330,16 @@ class PhysicsWorld {
             } else {
                 val dx = x[i] - px
                 val dy = y[i] - py
-                if (dx * dx + dy * dy <= r[i] * r[i]) return i
+                val f = fl(i)
+                if (f == 0f) {
+                    if (dx * dx + dy * dy <= r[i] * r[i]) return i
+                } else {
+                    // elipsa (ultra-żel): dotyk trafia dokładnie w to, co widać
+                    val a = r[i] * (1f + f); val b = r[i] / (1f + f)
+                    val u = dx * gux + dy * guy
+                    val tt = -dx * guy + dy * gux
+                    if ((tt / a) * (tt / a) + (u / b) * (u / b) <= 1f) return i
+                }
             }
         }
         return -1
@@ -306,13 +347,13 @@ class PhysicsWorld {
 
     /** połowa szerokości/wysokości obrysu (AABB) – dla obróconego prostokąta większa niż hw/hh */
     private fun ex(i: Int): Float {
-        if (!isBox(i)) return r[i]
+        if (!isBox(i)) return if (fl(i) == 0f) r[i] else extent(i, 1f, 0f)
         if (ang[i] == 0f) return hw[i]
         return abs(cos(ang[i])) * hw[i] + abs(sin(ang[i])) * hh[i]
     }
 
     private fun ey(i: Int): Float {
-        if (!isBox(i)) return r[i]
+        if (!isBox(i)) return if (fl(i) == 0f) r[i] else extent(i, 0f, 1f)
         if (ang[i] == 0f) return hh[i]
         return abs(sin(ang[i])) * hw[i] + abs(cos(ang[i])) * hh[i]
     }
@@ -337,6 +378,11 @@ class PhysicsWorld {
 
     fun step(dt: Float) {
         if (n == 0 || dt <= 0f) return
+        if (gel) {
+            // oś spłaszczenia za grawitacją (przy nieważkości zostaje ostatnia)
+            val g = sqrt(gx * gx + gy * gy)
+            if (g > 1f) { gux = gx / g; guy = gy / g }
+        }
         // przy wielu ciałach mniej podkroków – inaczej wolna klatka wydłuża dt i spirala spowolnień się nakręca
         val sub = ceil(dt * 480f).toInt().coerceIn(2, if (n > 50) 4 else 8)
         if (sleepEnabled) {
@@ -472,7 +518,7 @@ class PhysicsWorld {
 
     private fun buildGrid() {
         var maxD = 24f
-        for (i in 0 until n) if (!isBox(i)) maxD = max(maxD, 2f * r[i])
+        for (i in 0 until n) if (!isBox(i)) maxD = max(maxD, 2f * rMax(i))
         cell = maxD
         cols = max(1, ceil(screenW / cell).toInt() + 2)
         rows = max(1, ceil(screenH / cell).toInt() + 2)
@@ -645,10 +691,18 @@ class PhysicsWorld {
     private fun circleCircle(i: Int, j: Int) {
         val dx = x[j] - x[i]
         val dy = y[j] - y[i]
-        val rs = r[i] + r[j]
+        var rs = r[i] + r[j]
         val d2 = dx * dx + dy * dy
         // śpiące ciała liczą styk z małym zapasem – inaczej spoczywający stos „traciłby podparcie”
         val m = if (sleepEnabled && (asleep[i] || asleep[j])) 1.5f else 0f
+        val gelPair = fl(i) != 0f || fl(j) != 0f
+        if (gelPair) {
+            // elipsy: najpierw tani test na największych promieniach, potem promienie wzdłuż linii środków
+            val rm = rMax(i) + rMax(j)
+            if (d2 >= (rm + m) * (rm + m)) return
+            val dd = sqrt(d2)
+            if (dd > 1e-3f) rs = extent(i, dx / dd, dy / dd) + extent(j, dx / dd, dy / dd)
+        }
         if (d2 >= (rs + m) * (rs + m)) return
         val d = sqrt(d2)
         if (d >= rs) {
@@ -671,7 +725,7 @@ class PhysicsWorld {
                 nx /= l; ny /= l
             }
         }
-        resolve(i, j, nx, ny, pen, r[i], r[j])
+        resolve(i, j, nx, ny, pen, if (gelPair) extent(i, nx, ny) else r[i], if (gelPair) extent(j, nx, ny) else r[j])
     }
 
     /** c = dysk, b = (obrócony) prostokąt; normalna od dysku do prostokąta */
@@ -688,7 +742,11 @@ class PhysicsWorld {
         val dx = x[c] - qx
         val dy = y[c] - qy
         val d2 = dx * dx + dy * dy
-        val rad = r[c]
+        var rad = r[c]
+        if (d2 > 1e-6f && fl(c) != 0f) {
+            val dd = sqrt(d2)
+            rad = extent(c, dx / dd, dy / dd)
+        }
         if (d2 > 1e-6f) {
             val m = if (sleepEnabled && (asleep[c] || asleep[b])) 1.5f else 0f
             if (d2 >= (rad + m) * (rad + m)) return
@@ -926,7 +984,7 @@ class PhysicsWorld {
             }
             val ax = ex(i)
             val ay = ey(i)
-            val arm = if (isBox(i)) 0f else r[i]
+            val arm = if (isBox(i)) 0f else min(ax, ay)
             if (!isBox(i) && rc > r[i]) corner(i, rc)
             val minX = left + ax; val maxX = max(minX, right - ax)
             val minY = top + ay; val maxY = max(minY, bottom - ay)

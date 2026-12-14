@@ -659,6 +659,17 @@ class MainActivity : Activity(), HomePage.Host, DockView.Host, Workspace.Listene
         drawerSim.world.sleepEnabled = true
         homeSim.squish.amount = prefs.squish
         drawerSim.squish.amount = prefs.squish
+        // ultra-żel tylko na pulpicie (szuflada ma gęstą stertę z twardymi granicami)
+        homeSim.squish.gel = prefs.ultraGel
+        if (prefs.ultraGel) {
+            // glut się nie odbija i lepi: bez sprężystości, większe tarcie, wolniejszy obrót
+            homeSim.world.restitution = 0.04f
+            homeSim.world.bodyRestitution = 0.04f
+            homeSim.world.friction = max(prefs.friction, 0.75f)
+            homeSim.world.surfaceFriction = max(prefs.friction, 0.75f) * 0.6f
+            homeSim.world.maxSpin = 7f
+        } else homeSim.world.maxSpin = 22f
+        homeSim.wake()
         drawer.basket.setLook(prefs.iconSizeDp, prefs.labels, prefs.drawerScale)
         gravityBtn.visibility = if (prefs.showGravityButton) View.VISIBLE else View.GONE
         gravityBtn.isActivated = prefs.gravityMode
