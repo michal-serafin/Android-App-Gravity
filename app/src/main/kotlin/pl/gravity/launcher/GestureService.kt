@@ -527,7 +527,7 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
         if (action == GLOBAL_ACTION_BACK && backToLastApp()) return
         if (action == GLOBAL_ACTION_HOME) endRecents()
         if (action == GLOBAL_ACTION_RECENTS) {
-            openRecents()
+            openRecents(v)
             return
         }
         val ok = performGlobalAction(action)
@@ -540,7 +540,7 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
      * Ostatnie aplikacje launchera POCO. Zamiast systemowej animacji (wjazd z boku) karty wjeżdżają od dołu
      * (własna animacja), a ciemna „kurtyna” wznosi się razem z nimi.
      */
-    private fun openRecents() {
+    private fun openRecents(from: View?) {
         val now = SystemClock.uptimeMillis()
         if (now - lastRecents < 600) return
         lastRecents = now
@@ -566,11 +566,15 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
         // od razu uruchom ostatnie (kurtyna jedzie równolegle, nic nie czeka na animację)
         run {
             val ok = try {
-                // własna animacja od dołu (HyperOS nie respektuje już flagi „bez animacji” i podkładał wjazd z boku)
-                startActivity(
-                    Intent().setComponent(RECENTS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                    ActivityOptions.makeCustomAnimation(this, R.anim.recents_enter, R.anim.recents_exit).toBundle(),
-                )
+                // ekran ostatnich wyrasta z paska gestów na dole – tak jak launcher otwiera aplikację z ikony.
+                // HyperOS pomija dla obcej aktywności i flagę „bez animacji”, i własną animację (wjazd od prawej),
+                // ale powiększenie z prostokąta (jak przy otwieraniu aplikacji) respektuje
+                val opts = if (from != null && from.width > 0 && from.height > 0) {
+                    ActivityOptions.makeScaleUpAnimation(from, 0, 0, from.width, from.height)
+                } else {
+                    ActivityOptions.makeCustomAnimation(this, R.anim.recents_enter, R.anim.recents_exit)
+                }
+                startActivity(Intent().setComponent(RECENTS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), opts.toBundle())
                 true
             } catch (e: Throwable) {
                 Log.w(TAG, "RecentsActivity niedostępne: ${e.javaClass.simpleName}")
