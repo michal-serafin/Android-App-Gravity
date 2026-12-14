@@ -504,12 +504,21 @@ class PhysicsWorld {
                 val sideTop = if (s == 0) side0 else side1
                 lvl[s] = if (sideTop == Float.NEGATIVE_INFINITY) 4f * ri else myTop - sideTop
             }
-            // spływa tylko wieża (więcej niż jedna warstwa ponad sąsiadem) i tylko w wyraźnie niższą stronę –
-            // przy remisie (kropla w rowku na szczycie) stoi; inaczej toczyła się tam i z powrotem bez końca
-            val dir = if (lvl[0] > lvl[1] + ri * 0.6f) -1f else if (lvl[1] > lvl[0] + ri * 0.6f) 1f else 0f
-            val best = max(lvl[0], lvl[1])
-            if (dir == 0f || best < ri * 1.9f) continue
-            val a = g * LEVEL * min(1f, (best - ri * 1.9f) / ri)
+            val lo = if (lvl[0] >= lvl[1]) 0 else 1
+            val hdLo = lvl[lo]                    // o ile niższa jest niższa strona
+            val hdHi = lvl[1 - lo]                // ujemne = wyższa strona (ściana = -∞)
+            if (hdLo == Float.NEGATIVE_INFINITY) continue
+            var k = 0f
+            // wieża: więcej niż jedna warstwa ponad sąsiadem, w wyraźnie niższą stronę (przy remisie stoi –
+            // inaczej kropla w rowku na szczycie toczyła się tam i z powrotem bez końca)
+            if (hdLo >= ri * 1.9f && hdLo > hdHi + ri * 0.6f) k = min(1f, (hdLo - ri * 1.9f) / ri)
+            // zbocze: z jednej strony wyżej (albo ściana), z drugiej niżej – powierzchnia jest pochylona
+            // względem grawitacji, więc woda spływa (bez tego stos w rzędach trzymał się do ~60–80° przechyłu)
+            if (hdLo > ri * 0.3f && hdHi < -ri * 0.25f)
+                k = max(k, min(1f, (hdLo - max(hdHi, -2f * ri)) / (2f * ri)))
+            if (k <= 0f) continue
+            val dir = if (lo == 0) -1f else 1f
+            val a = g * LEVEL * k
             vx[i] += tx * dir * a * h
             vy[i] += ty * dir * a * h
         }
