@@ -119,7 +119,12 @@ class RecentsOverlay(private val svc: GestureService) {
 
     // spirala: wszystkie karty mają ten sam prostokąt bazowy (przód spirali), resztę robią przekształcenia
     private fun xOf(i: Int) = if (single || spiral) (sw - cardW) / 2f else side + (i % 2) * (cardW + colGap)
-    private fun yOf(i: Int) = if (single || spiral) (sh - headerH - cardH) / 2f - 24f * d else top0 + (i / 2) * rowPitch
+    private fun yOf(i: Int) = when {
+        single -> (sh - headerH - cardH) / 2f - 24f * d
+        // spirala: przednia karta niżej, schody wznoszą się za nią
+        spiral -> (sh - headerH - cardH) / 2f + cardH * 0.28f
+        else -> top0 + (i / 2) * rowPitch
+    }
 
     // ------------------------------------------------------------------ otwieranie
 
@@ -137,7 +142,8 @@ class RecentsOverlay(private val svc: GestureService) {
 
     companion object {
         /** kąt między kolejnymi kartami na spirali (~42°) */
-        private const val SPIRAL_STEP_RAD = 0.73f
+        /** kąt między kolejnymi kartami na spirali (60° – pełny obrót co 6 kart) */
+        private const val SPIRAL_STEP_RAD = 1.047f
     }
     private var lastBlur = -1
 
@@ -193,6 +199,9 @@ class RecentsOverlay(private val svc: GestureService) {
         r.addView(x, FrameLayout.LayoutParams(px(52f), px(52f), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
             bottomMargin = px(46f)
         })
+        // górna krawędź: przeciągnięcie w dół otwiera powiadomienia (nakładka zasłania pasek stanu)
+        r.addView(View(svc).apply { setOnTouchListener(ShadeTouch()) },
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, statusBarH() + px(14f)))
 
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
@@ -292,7 +301,13 @@ class RecentsOverlay(private val svc: GestureService) {
         }
         clearBtn?.animate()?.alpha(1f)?.setDuration(150)?.start()
         if (heroIsFirst && first != null) {
-            if (spiral) first.fade = 1f else first.view.translationY = 0f
+            if (spiral) {
+                // przednia karta: pozycja na schodach już teraz (wcześniej zostawała ukryta aż do dotyku)
+                first.fade = 1f
+                applySpiral(first)
+                first.view.visibility = View.VISIBLE
+                first.view.alpha = 0f
+            } else first.view.translationY = 0f
             hv.animate().translationX(xOf(0)).translationY(yOf(0) + headerH).scaleX(cardW / sw).scaleY(cardH / sh)
                 .setDuration(210).setInterpolator(ease)
                 .withEndAction {
@@ -734,19 +749,23 @@ class RecentsOverlay(private val svc: GestureService) {
         v.cameraDistance = 9000f * d
         v.pivotX = cardW / 2f
         v.pivotY = (headerH + cardH) / 2f
-        val sc = 0.55f + 0.45f * ((depth + 1f) / 2f)
+        val front = (depth + 1f) / 2f              // 1 = przód, 0 = tył
+        val sc = 0.5f + 0.5f * front
         v.scaleX = sc
         v.scaleY = sc
+        // pełny obrót wokół osi: przód → prawo → tył → lewo → przód (o stopień wyżej)
         v.translationX = radius * sin(th) + it.dragDx
-        // starsze karty wyżej – schody idą w górę
-        v.translationY = -t * cardH * 0.3f
-        v.rotationY = -Math.toDegrees(th.toDouble()).toFloat() * 0.8f
+        // starsze karty wyżej – każdy obrót o jedno piętro schodów
+        v.translationY = -t * cardH * 0.17f
+        // karta zwrócona na zewnątrz spirali, bez obracania się „plecami”
+        v.rotationY = -sin(th) * 55f
         v.rotation = if (it.dragDx != 0f) it.dragDx / sw * 12f else 0f
         v.translationZ = depth * 40f * d
-        val far = (abs(t) - 2.2f).coerceAtLeast(0f)
-        val back = if (depth < -0.1f) 0.3f else 1f
+        // widać jeden pełny obrót w górę; karty już przewinięte (t < 0) szybko znikają w dół
+        val far = if (t < 0f) (-t / 0.8f) else ((t - 5f) / 1.2f).coerceAtLeast(0f)
+        val back = 0.35f + 0.65f * front
         val swipe = 1f - min(0.85f, abs(it.dragDx) / (cardW * 1.3f))
-        v.alpha = (1f - far * 0.7f).coerceIn(0f, 1f) * back * swipe * it.fade
+        v.alpha = (1f - far).coerceIn(0f, 1f) * back * swipe * it.fade
         v.visibility = if (v.alpha < 0.02f) View.INVISIBLE else View.VISIBLE
     }
 
@@ -823,6 +842,30 @@ class RecentsOverlay(private val svc: GestureService) {
     }
 
     /** puste miejsce przy spirali: pion przewija, stuknięcie zamyka (jak dotąd) */
+    private fun statusBarH(): Int {
+        val id = svc.resources.getIdentifier("status_bar_height", "dimen", "android")
+        return if (id > 0) svc.resources.getDimensionPixelSize(id) else px(32f)
+    }
+
+    /** pasek u góry nakładki: palec w dół → zamknij ostatnie i otwórz powiadomienia; stuknięcie → zamknij */
+    private inner class ShadeTouch : View.OnTouchListener {
+        private var y0 = 0f
+        private var x0 = 0f
+        private var done = false
+        override fun onTouch(v: View, e: MotionEvent): Boolean {
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { y0 = e.rawY; x0 = e.rawX; done = false }
+                MotionEvent.ACTION_MOVE -> if (!done && !closing && e.rawY - y0 > 28f * d) {
+                    done = true
+                    close()
+                    svc.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS)
+                }
+                MotionEvent.ACTION_UP -> if (!done && !closing && abs(e.rawY - y0) < slop && abs(e.rawX - x0) < slop) close()
+            }
+            return true
+        }
+    }
+
     private inner class SpiralEmptyTouch : View.OnTouchListener {
         private var y0 = 0f
         private var x0 = 0f
