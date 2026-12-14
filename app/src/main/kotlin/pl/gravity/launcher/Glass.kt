@@ -33,7 +33,14 @@ object Glass {
     fun setupWindow(act: Activity) {
         val blur = blurOn(act)
         act.window.setBackgroundDrawable(ColorDrawable(if (blur) 0x9E0C0C10.toInt() else 0xF5121216.toInt()))
-        if (blur && Build.VERSION.SDK_INT >= 31) act.window.setBackgroundBlurRadius(dp(act, 48f))
+        if (blur && Build.VERSION.SDK_INT >= 31) {
+            // rozmycie wymaga istniejącego DecorView (w onCreate przed setContentView go nie ma → NPE);
+            // dostęp do decorView go tworzy, a gdyby system i tak odmówił – okno zostaje bez rozmycia, nie pada
+            runCatching {
+                act.window.decorView
+                act.window.setBackgroundBlurRadius(dp(act, 48f))
+            }
+        }
     }
 
     /** karta sekcji: zaokrąglony, półprzezroczysty panel z cienką jasną obwódką */
