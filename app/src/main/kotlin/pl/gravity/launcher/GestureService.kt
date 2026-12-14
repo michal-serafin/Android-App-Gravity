@@ -645,8 +645,17 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
         private var cancelled = false
         private var tracker: VelocityTracker? = null
         private val dens = resources.displayMetrics.density
-        private val hold = Runnable {
-            if (!fired) {
+        /** palec przytrzymany wysoko: ostatnie „uzbrojone” – zatwierdzą się dopiero po puszczeniu (karta dalej pływa) */
+        private var armed = false
+        private val hold = Runnable { arm() }
+
+        private fun arm() {
+            if (fired || armed) return
+            if (svc.previewFloating()) {
+                armed = true
+                Haptics.tick(context)
+            } else {
+                // bez pływającego podglądu (np. brak zrzutu) – jak dawniej, od razu
                 fired = true
                 svc.act(GLOBAL_ACTION_RECENTS, this)
             }
@@ -663,6 +672,7 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
                     prepared = false
                     maxUp = 0f
                     cancelled = false
+                    armed = false
                     svc.trackStart()
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -679,14 +689,15 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
                         svc.prepareRecents()
                     }
                     // palec zwalnia wysoko nad dołem -> ostatnie aplikacje od razu, bez czekania na zatrzymanie
-                    if (!fired && up > 72 * dens && e.eventTime - e.downTime > 90) {
+                    if (!fired && !armed && up > 72 * dens && e.eventTime - e.downTime > 90) {
                         vt.computeCurrentVelocity(1000)
                         if (abs(vt.yVelocity) < 160 * dens) {
                             removeCallbacks(hold)
-                            fired = true
-                            svc.act(GLOBAL_ACTION_RECENTS, this)
+                            arm()
                         }
                     }
+                    // uzbrojone, ale palec wrócił nisko – rozbrój (puszczenie = zostajesz w aplikacji)
+                    if (armed && (up < 28 * dens || up < maxUp - 90 * dens)) armed = false
                     if (abs(e.rawY - lastY) > 5 * dens) {
                         lastY = e.rawY
                         removeCallbacks(hold)
@@ -700,6 +711,9 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
                     Log.d(TAG, "dół: puszczone up=${(up / dens).toInt()}dp vy=${(vy / dens).toInt()}dp/s fired=$fired")
                     if (cancelled) {
                         // już anulowane w trakcie – nic więcej
+                    } else if (armed && up > 56 * dens) {
+                        // puszczone po przytrzymaniu: szybki rzut w górę = pulpit, inaczej ostatnie
+                        svc.act(if (vy > 1400 * dens) GLOBAL_ACTION_HOME else GLOBAL_ACTION_RECENTS, this)
                     } else if (!fired && up > 36 * dens && up > maxUp - 90 * dens) {
                         val recents = vy < 220 * dens && up > 90 * dens
                         svc.act(if (recents) GLOBAL_ACTION_RECENTS else GLOBAL_ACTION_HOME, this)
@@ -923,6 +937,9 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
         trackBmp = null
         if (recents.trackBegin(recentList(app), app, b)) recents.trackUpdate(up, dx)
     }
+
+    /** podgląd aplikacji pływa za palcem (decyzja dopiero po puszczeniu) */
+    internal fun previewFloating() = recents.tracking
 
     /** gest od dołu: ostatnie już otwarte, ale palec wrócił w dół – zamknij je, bieżąca aplikacja wraca */
     internal fun cancelRecentsGesture() {
