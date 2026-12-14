@@ -278,13 +278,13 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
                 }
             }
             // --- więzy
-            repeat(ITERS) { it ->
+            repeat(ITERS) {
                 for (i in 0 until n) if (soft(i)) { keepArea(i); spacing(i); reach(i) }
-                bounds()
-                for (i in 0 until n) if (soft(i)) walls(i)
-                for (i in 0 until n) if (soft(i)) boxes(i, h)
-                if (it % 2 == 1 || it == ITERS - 1) dropsPairs()
+                collide(h)
             }
+            // ostatnie słowo mają zderzenia (inaczej pole „dopompowywało” kroplę z powrotem w sąsiada)
+            for (i in 0 until n) if (soft(i)) reach(i)
+            collide(h)
             // --- prędkości z przesunięć, tarcie przy styku
             for (i in 0 until n) {
                 if (!soft(i)) continue
@@ -315,6 +315,14 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
         var grab = false
         for (i in 0 until n) if (soft(i) && w.grabbed[i]) grab = true
         busy = anyFast || grab
+    }
+
+    private fun collide(h: Float) {
+        bounds()
+        dropsPairs()
+        bounds()
+        for (i in 0 until n) if (soft(i)) boxes(i, h)
+        for (i in 0 until n) if (soft(i)) walls(i)
     }
 
     /** pole stałe (twardo): przesunięcie punktów wzdłuż gradientu pola */
@@ -529,6 +537,8 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
         }
     }
 
+    private val skin = 0.8f * density
+
     private fun pointsInto(a: Int, o: Int) {
         val ba = a * K; val bo = o * K
         val wa = w.invM[a] * K
@@ -565,7 +575,10 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
                 if (d2 < best) { best = d2; bt = t; be = e0; qx0 = cx; qy0 = cy }
                 e0 = e
             }
-            val dx = qx0 - x; val dy = qy0 - y
+            var dx = qx0 - x; var dy = qy0 - y
+            // odrobinę za krawędź: krawędzie między punktami nie wchodzą w sąsiada
+            val dl = sqrt(dx * dx + dy * dy)
+            if (dl > 1e-4f) { val k2 = (dl + skin) / dl; dx *= k2; dy *= k2 }
             val e1 = if (be == K - 1) 0 else be + 1
             val u0 = 1f - bt; val u1 = bt
             val s = 1f / (wa + wo * (u0 * u0 + u1 * u1))
@@ -610,7 +623,7 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
     companion object {
         const val K = Slime.K
         private const val SUB = 3
-        private const val ITERS = 4
+        private const val ITERS = 5
         private const val SPACING = 0.3f
         /** najdalej od środka, dokąd sięga kropla (promienie ikony) */
         private const val MAX_REACH = 2.8f
