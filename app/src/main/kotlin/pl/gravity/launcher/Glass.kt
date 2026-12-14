@@ -46,7 +46,7 @@ object Glass {
      */
     fun backdrop(ctx: Context, dim: Int): LayerDrawable {
         val w = ctx.resources.displayMetrics.widthPixels.toFloat()
-        return LayerDrawable(arrayOf(ColorDrawable(dim), glow(w * 1.05f, 0f, 0x42), glow(w * 0.9f, 1f, 0x24)))
+        return LayerDrawable(arrayOf(ColorDrawable(dim), glow(w * 1.05f, 0f, 0x6A), glow(w * 0.9f, 1f, 0x3A)))
     }
 
     /** okno: rozmyte to, co pod spodem (pulpit albo tapeta) i ciemna szyba; bez rozmycia – prawie kryjące tło */

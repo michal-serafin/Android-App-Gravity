@@ -60,7 +60,7 @@ class GlassMenu(private val act: Activity) {
                     setColor(if (blur) 0x8C1C1C22.toInt() else 0xF0202026.toInt())
                     setStroke(dp(1f), 0x2EFFFFFF)
                 },
-                Glass.glow(dp(300f).toFloat(), 0f, 0x38),
+                Glass.glow(dp(300f).toFloat(), 0f, 0x5A),
             ))
             clipToOutline = true
             elevation = dp(12f).toFloat()
