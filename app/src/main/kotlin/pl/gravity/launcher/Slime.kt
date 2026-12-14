@@ -200,6 +200,7 @@ class Slime(private val world: PhysicsWorld, private val density: Float) {
     }
 
     private val lim = FloatArray(K)
+    private val sm = FloatArray(K)
 
     /**
      * Woda: kropla dostaje miejsce aż do płaszczyzny w pół drogi (wg promieni) do każdego sąsiada, do ścian
@@ -266,6 +267,11 @@ class Slime(private val world: PhysicsWorld, private val density: Float) {
             for (k in 0 until K) if (tgt[b + k] < lim[k] * 0.999f) tgt[b + k] *= s
         }
         for (k in 0 until K) if (tgt[b + k] > lim[k]) tgt[b + k] = lim[k]
+        // zaokrąglone narożniki między ściankami: zgniecione balony z wodą, nie płytki
+        repeat(3) {
+            for (k in 0 until K) sm[k] = 0.5f * tgt[b + k] + 0.25f * (tgt[b + (k + K - 1) % K] + tgt[b + (k + 1) % K])
+            for (k in 0 until K) tgt[b + k] = min(sm[k], lim[k])
+        }
         convex(tgt, null, b)
     }
 
@@ -304,7 +310,8 @@ class Slime(private val world: PhysicsWorld, private val density: Float) {
         val kS = om * om
         val cD = 2f * (if (water) DAMP * (max(0.45f, 1.25f - 0.5f * wt) - 0.08f * wx) else DAMP) * om
         // im bardziej wodniste, tym mniejszy rdzeń w fizyce – krople mocniej się zgniatają i zlewają w stosie
-        if (water) world.coreK = 0.84f - 0.1f * (wt - 1f).coerceIn(0f, 0.6f) - 0.03f * wx
+        // mniejszy rdzeń: krople mocniej się zgniatają, stos jest niższy i bardziej płynny
+        if (water) world.coreK = 0.74f - 0.08f * (wt - 1f).coerceIn(0f, 0.6f) - 0.03f * wx
         val kL = kS * COUPLE
         val minHit = 140f * density
         var any = false

@@ -112,6 +112,8 @@ class PhysicsWorld {
      * powierzchni i jest przycinany na sąsiadach, ścianach i widżetach – stos zgniata się bez pustek.
      */
     var coreK = 0.84f
+    /** woda: siła spływania kropli z wierzchu stosu w bok (ułamek grawitacji) */
+    private val LEVEL = 0.7f
 
     /** promień ciała [i] w zderzeniach (woda: rdzeń); dla zwykłego dysku = r */
     fun extent(i: Int, nx: Float, ny: Float): Float = if (shaped(i)) r[i] * coreK else r[i]
@@ -425,6 +427,7 @@ class PhysicsWorld {
         val iters = if (n > 120) 6 else if (n > 50) 4 else 3
         repeat(sub) { s ->
             solvePins(h)
+            if (gel) levelWater(h)
             integrate(h)
             contacts.fill(0)
             if (sleepEnabled) { supL.fill(false); supR.fill(false) }
@@ -450,6 +453,59 @@ class PhysicsWorld {
             }
             if (settleSpeed > 0f) settle()
             if (sleepEnabled) sleepUpdate(h)
+        }
+    }
+
+    /**
+     * Woda: powierzchnia się poziomuje. Kropla na wierzchu stosu (nic na niej nie leży), która wystaje ponad
+     * powierzchnię obok o więcej niż ~pół kropli, spływa w bok – w stronę niższego miejsca. Bez tego krople
+     * stały w idealnych kolumnach jak cegły (bez tarcia to równowaga chwiejna, ale liczona dokładnie nie pęka),
+     * a po przechyle zostawała ściana przy krawędzi zamiast tafli prostopadłej do grawitacji.
+     */
+    private fun levelWater(h: Float) {
+        val g = sqrt(gx * gx + gy * gy)
+        if (g < 1f) return
+        val ux = gx / g; val uy = gy / g          // dół
+        val tx = -uy; val ty = ux                  // w bok
+        for (i in 0 until n) {
+            if (isBox(i) || grabbed[i] || ghost[i] || contacts[i] == 0) continue
+            val ri = r[i] * coreK
+            // leży bezpośrednio na podłodze (ściana w kierunku grawitacji) – nie rozlewa się dalej
+            val fx = x[i] + ux * ri * 1.15f; val fy = y[i] + uy * ri * 1.15f
+            if (fx < left || fx > right || fy < top || fy > bottom) continue
+            val myTop = -(x[i] * ux + y[i] * uy) + ri
+            var covered = false
+            var side0 = Float.NEGATIVE_INFINITY
+            var side1 = Float.NEGATIVE_INFINITY
+            for (j in 0 until n) {
+                if (j == i || ghost[j]) continue
+                val dx = x[j] - x[i]; val dy = y[j] - y[i]
+                val up = -(dx * ux + dy * uy)
+                val lat = dx * tx + dy * ty
+                val rj = if (isBox(j)) max(hw[j], hh[j]) else r[j] * coreK
+                val reach = ri + rj
+                if (abs(lat) < reach * 0.7f && up > 0f && up < reach * 1.25f) { covered = true; break }
+                if (abs(lat) > reach * 0.5f && abs(lat) < reach * 1.6f && abs(up) < reach * 2f) {
+                    val jt = -(x[j] * ux + y[j] * uy) + rj
+                    if (lat < 0f) side0 = max(side0, jt) else side1 = max(side1, jt)
+                }
+            }
+            if (covered) continue
+            var best = 0f
+            var dir = 0f
+            for (s in 0..1) {
+                val sg = if (s == 0) -1f else 1f
+                // po tej stronie ściana – tam nie spłynie
+                val px = x[i] + tx * sg * ri * 1.6f; val py = y[i] + ty * sg * ri * 1.6f
+                if (px < left || px > right || py < top || py > bottom) continue
+                val sideTop = if (s == 0) side0 else side1
+                val d = if (sideTop == Float.NEGATIVE_INFINITY) 3f * ri else myTop - sideTop
+                if (d > best) { best = d; dir = sg }
+            }
+            if (dir == 0f || best < ri * 0.9f) continue
+            val a = g * LEVEL * min(1f, (best - ri * 0.9f) / ri)
+            vx[i] += tx * dir * a * h
+            vy[i] += ty * dir * a * h
         }
     }
 
