@@ -673,7 +673,8 @@ class MainActivity : Activity(), HomePage.Host, DockView.Host, Workspace.Listene
             homeSim.world.friction = (0.1f - 0.13f * wq).coerceAtLeast(0.01f)
             homeSim.world.surfaceFriction = (0.07f - 0.1f * wq).coerceAtLeast(0.005f)
             homeSim.world.rotation = false
-        }
+            homeSim.world.terminalSpeed = 2200f * resources.displayMetrics.density
+        } else homeSim.world.terminalSpeed = 0f
         homeSim.wake()
         drawer.basket.setLook(prefs.iconSizeDp, prefs.labels, prefs.drawerScale)
         gravityBtn.visibility = if (prefs.showGravityButton) View.VISIBLE else View.GONE

@@ -429,6 +429,7 @@ class PhysicsWorld {
             solvePins(h)
             if (gel) levelWater(h)
             integrate(h)
+            if (terminalSpeed > 0f) airDrag(h)
             contacts.fill(0)
             if (sleepEnabled) { supL.fill(false); supR.fill(false) }
             buildGrid()
@@ -506,6 +507,24 @@ class PhysicsWorld {
             val a = g * LEVEL * min(1f, (best - ri * 0.9f) / ri)
             vx[i] += tx * dir * a * h
             vy[i] += ty * dir * a * h
+        }
+    }
+
+    /**
+     * Opór powietrza (woda): kwadratowy, dobrany tak, że spadająca kropla dochodzi do [terminalSpeed] zamiast
+     * przyspieszać bez końca (w wodzie nie ma tarcia o szybę, które normalnie hamuje ikony przy odchylonym telefonie).
+     */
+    var terminalSpeed = 0f
+
+    private fun airDrag(h: Float) {
+        val g = sqrt(gx * gx + gy * gy).coerceAtLeast(1f)
+        val c = g / (terminalSpeed * terminalSpeed)
+        for (i in 0 until n) {
+            if (isBox(i) || grabbed[i]) continue
+            val v = sqrt(vx[i] * vx[i] + vy[i] * vy[i])
+            if (v < 1f) continue
+            val k = 1f / (1f + c * v * h)          // stabilnie także przy szybkim rzucie
+            vx[i] *= k; vy[i] *= k
         }
     }
 
