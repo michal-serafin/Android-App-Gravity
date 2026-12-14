@@ -93,7 +93,8 @@ class SettingsActivity : Activity() {
         ))
         switch(tr("Ultra-gel (icons flow like water)", "Ultra-żel (ikony płyną jak woda)"), prefs.ultraGel) { prefs.ultraGel = it }
         // TEST: suwak do strojenia ultra-żelu (do usunięcia po wyborze wartości)
-        seek(tr("Wateriness (test)", "Wodnistość (test)"), 0f, 1f, prefs.wateriness, ::pct) { prefs.wateriness = it }
+        seek(tr("Shape fluidity (test)", "Płynność kształtu (test)"), 0f, 1f, prefs.wateriness, ::pct) { prefs.wateriness = it }
+        seek(tr("Mass cohesion (test)", "Spójność masy (test)"), 0f, 1f, prefs.cohesion, ::pct) { prefs.cohesion = it }
         hint(tr(
             "Home screen: icons become slime drops that spread when lying, wobble and flow over each other. Touch and collisions follow the drop shape.",
             "Pulpit: ikony stają się kroplami slime'u, które leżąc rozlewają się, falują i spływają po sobie. Dotyk i zderzenia liczą kształt kropli.",

@@ -441,6 +441,80 @@ class HomePage(ctx: Context, private val host: Host) : ViewGroup(ctx), Simulatio
     private val glossPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt() }
     private val glossRect = RectF()
 
+    private var skinNode: android.graphics.RenderNode? = null
+    private val skinPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val skinPath = android.graphics.Path()
+    private val skinM = android.graphics.Matrix()
+
+    /**
+     * Jedna masa szlamu: pod ikonami wspólna „skóra” – obrysy kropli (lekko powiększone) i mostki między
+     * bliskimi kroplami, rozmyte i progowane (metaballe): szczeliny się wypełniają, brzeg masy jest gładki,
+     * kolory na łączeniach mieszają się. Mostek cienieje z odległością i znika tam, gdzie kończy się spójność.
+     */
+    private fun drawSkin(
+        canvas: Canvas, sl: Slime, n: Int,
+        bx: (Int) -> Float, by: (Int) -> Float, br: (Int) -> Float, coreK: Float, reach: Float,
+    ) {
+        if (android.os.Build.VERSION.SDK_INT < 31 || !canvas.isHardwareAccelerated) return
+        val node = skinNode ?: android.graphics.RenderNode("skin").also { nd ->
+            val blur = 7f * density
+            val cm = android.graphics.ColorMatrix(floatArrayOf(
+                1f, 0f, 0f, 0f, 0f,
+                0f, 1f, 0f, 0f, 0f,
+                0f, 0f, 1f, 0f, 0f,
+                0f, 0f, 0f, 18f, -1530f,
+            ))
+            nd.setRenderEffect(android.graphics.RenderEffect.createChainEffect(
+                android.graphics.RenderEffect.createColorFilterEffect(android.graphics.ColorMatrixColorFilter(cm)),
+                android.graphics.RenderEffect.createBlurEffect(blur, blur, android.graphics.Shader.TileMode.DECAL),
+            ))
+            skinNode = nd
+        }
+        node.setPosition(0, 0, width, height)
+        val rc = node.beginRecording()
+        // mostki
+        for (i in 0 until n) {
+            val vi = itemViews[i] as? IconView ?: continue
+            for (j in i + 1 until n) {
+                val vj = itemViews[j] as? IconView ?: continue
+                val xi = bx(i); val yi = by(i); val xj = bx(j); val yj = by(j)
+                val ri = br(i); val rj = br(j)
+                val dx = xj - xi; val dy = yj - yi
+                val d = hypot(dx, dy)
+                val d0 = (ri + rj) * coreK
+                val range = d0 + reach * minOf(ri, rj)
+                if (d >= range || d < 1e-3f) continue
+                // szerokość szyjki: pełna przy styku, cienka na końcu zasięgu
+                val t = ((d - d0) / (range - d0)).coerceIn(0f, 1f)
+                val half = minOf(ri, rj) * (0.55f - 0.42f * t)
+                val nx = -dy / d * half; val ny = dx / d * half
+                val mx = (xi + xj) / 2f; val my = (yi + yj) / 2f
+                skinPaint.color = gooColor(vi)
+                skinPath.rewind()
+                skinPath.moveTo(xi + nx, yi + ny); skinPath.lineTo(mx + nx * 0.8f, my + ny * 0.8f)
+                skinPath.lineTo(mx - nx * 0.8f, my - ny * 0.8f); skinPath.lineTo(xi - nx, yi - ny); skinPath.close()
+                rc.drawPath(skinPath, skinPaint)
+                skinPaint.color = gooColor(vj)
+                skinPath.rewind()
+                skinPath.moveTo(xj + nx, yj + ny); skinPath.lineTo(mx + nx * 0.8f, my + ny * 0.8f)
+                skinPath.lineTo(mx - nx * 0.8f, my - ny * 0.8f); skinPath.lineTo(xj - nx, yj - ny); skinPath.close()
+                rc.drawPath(skinPath, skinPaint)
+            }
+        }
+        // obrysy kropli (5% większe – skóra wychodzi lekko spod ikony i łączy sąsiadów)
+        for (i in 0 until n) {
+            val v = itemViews[i] as? IconView ?: continue
+            val x = bx(i); val y = by(i)
+            sl.outline(i, x, y, br(i), skinPath)
+            skinM.setScale(1.05f, 1.05f, x, y)
+            skinPath.transform(skinM)
+            skinPaint.color = gooColor(v)
+            rc.drawPath(skinPath, skinPaint)
+        }
+        node.endRecording()
+        canvas.drawRenderNode(node)
+    }
+
     /** kolor tła ikony: średnia nieprzezroczystych próbek na okręgu blisko krawędzi */
     private fun gooColor(v: IconView): Int {
         val a = v.app ?: return 0xFF808080.toInt()
@@ -479,6 +553,7 @@ class HomePage(ctx: Context, private val host: Host) : ViewGroup(ctx), Simulatio
         fun bx(i: Int): Float { val v = itemViews[i]; return w?.x?.get(i) ?: (v.left + v.width / 2f + v.translationX) }
         fun by(i: Int): Float { val v = itemViews[i]; return w?.y?.get(i) ?: (v.top + v.height / 2f + v.translationY) }
         fun br(i: Int): Float = w?.r?.get(i) ?: (itemViews[i] as IconView).bodyRadius
+        drawSkin(canvas, sl, n, ::bx, ::by, ::br, w?.coreK ?: 0.74f, w?.cohesionReach ?: 0.95f)
         for (i in 0 until n) {
             val v = itemViews[i]
             if (v !is IconView) continue

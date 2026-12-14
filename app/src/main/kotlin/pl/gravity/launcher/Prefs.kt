@@ -43,6 +43,11 @@ class Prefs(ctx: Context) {
     var bounce: Float
         get() = f("bounce", 0.45f); set(v) = putF("bounce", v)
 
+    /** ultra-żel: spójność masy (suwak testowy) */
+    var cohesion: Float
+        get() = f("cohesion", 0.5f)
+        set(v) = putF("cohesion", v)
+
     /** ultra-żel: wodnistość (suwak testowy) */
     var wateriness: Float
         get() {

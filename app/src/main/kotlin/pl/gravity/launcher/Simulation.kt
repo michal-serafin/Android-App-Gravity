@@ -160,8 +160,9 @@ class Simulation(ctx: Context, private val sensors: SensorHub, private val name:
             grabbed = true
             break
         }
-        if (grabbed || squish.busy || slime.busy || listener?.isSimBusy() == true) {
+        if (grabbed || squish.busy || listener?.isSimBusy() == true) {
             checkTimer = 0f
+            calmWindows = 0
             return false
         }
         checkTimer += dt
@@ -181,11 +182,18 @@ class Simulation(ctx: Context, private val sensors: SensorHub, private val name:
         resetSleepCheck()
         val calm = len(sensors.linear) < 0.8f && len(sensors.omega) < 0.4f
         if (maxD < 2f * density && maxAv < 0.6f && calm) {
+            // kształty jeszcze drgają – daj im chwilę; jeśli ciała dalej stoją, dociągnij je i uśpij
+            if (slime.busy && ++calmWindows < 3) return false
+            if (slime.busy) slime.settle()
+            calmWindows = 0
             w.stopAll()
             return true
         }
+        calmWindows = 0
         return false
     }
+
+    private var calmWindows = 0
 
     private fun len(v: FloatArray) = sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
 

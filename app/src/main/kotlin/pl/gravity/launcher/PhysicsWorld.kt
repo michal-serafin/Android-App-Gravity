@@ -114,6 +114,7 @@ class PhysicsWorld {
     var coreK = 0.84f
     /** woda: siła spływania kropli z wierzchu stosu w bok (ułamek grawitacji) */
     private val LEVEL = 0.7f
+    private val lvl = FloatArray(2)
 
     /** promień ciała [i] w zderzeniach (woda: rdzeń); dla zwykłego dysku = r */
     fun extent(i: Int, nx: Float, ny: Float): Float = if (shaped(i)) r[i] * coreK else r[i]
@@ -427,7 +428,7 @@ class PhysicsWorld {
         val iters = if (n > 120) 6 else if (n > 50) 4 else 3
         repeat(sub) { s ->
             solvePins(h)
-            if (gel) levelWater(h)
+            if (gel) { levelWater(h); cohesion(h) }
             integrate(h)
             if (terminalSpeed > 0f) airDrag(h)
             contacts.fill(0)
@@ -492,19 +493,20 @@ class PhysicsWorld {
                 }
             }
             if (covered) continue
-            var best = 0f
-            var dir = 0f
+            // o ile wystaje ponad każdą ze stron (ściana = nie spłynie tam)
             for (s in 0..1) {
                 val sg = if (s == 0) -1f else 1f
-                // po tej stronie ściana – tam nie spłynie
                 val px = x[i] + tx * sg * ri * 1.6f; val py = y[i] + ty * sg * ri * 1.6f
-                if (px < left || px > right || py < top || py > bottom) continue
+                if (px < left || px > right || py < top || py > bottom) { lvl[s] = Float.NEGATIVE_INFINITY; continue }
                 val sideTop = if (s == 0) side0 else side1
-                val d = if (sideTop == Float.NEGATIVE_INFINITY) 3f * ri else myTop - sideTop
-                if (d > best) { best = d; dir = sg }
+                lvl[s] = if (sideTop == Float.NEGATIVE_INFINITY) 4f * ri else myTop - sideTop
             }
-            if (dir == 0f || best < ri * 0.9f) continue
-            val a = g * LEVEL * min(1f, (best - ri * 0.9f) / ri)
+            // spływa tylko wieża (więcej niż jedna warstwa ponad sąsiadem) i tylko w wyraźnie niższą stronę –
+            // przy remisie (kropla w rowku na szczycie) stoi; inaczej toczyła się tam i z powrotem bez końca
+            val dir = if (lvl[0] > lvl[1] + ri * 0.6f) -1f else if (lvl[1] > lvl[0] + ri * 0.6f) 1f else 0f
+            val best = max(lvl[0], lvl[1])
+            if (dir == 0f || best < ri * 1.9f) continue
+            val a = g * LEVEL * min(1f, (best - ri * 1.9f) / ri)
             vx[i] += tx * dir * a * h
             vy[i] += ty * dir * a * h
         }
@@ -515,6 +517,41 @@ class PhysicsWorld {
      * przyspieszać bez końca (w wodzie nie ma tarcia o szybę, które normalnie hamuje ikony przy odchylonym telefonie).
      */
     var terminalSpeed = 0f
+
+    /** spójność masy (suwak testowy 0..1): siła przyciągania bliskich kropli i zasięg mostków */
+    var cohesion = 0.5f
+
+    /** zasięg spójności poza stykiem rdzeni (ułamek promienia) – ten sam, do którego rysowane są mostki */
+    val cohesionReach get() = 0.3f + 1.3f * cohesion
+
+    /**
+     * Woda jako jedna masa: krople w pobliżu siebie (szczelina do ~[cohesionReach] promienia) przyciągają się –
+     * słabo przy samym styku i przy końcu zasięgu, najmocniej pośrodku (napięcie powierzchniowe). Wyciągnięta
+     * kropla ciągnie sąsiadów, a mostek między nimi pęka dopiero na końcu zasięgu.
+     */
+    private fun cohesion(h: Float) {
+        if (cohesion < 0.01f) return
+        val gE = 9.81f * pxPerMeter
+        val a0 = 1.1f * cohesion * max(sqrt(gx * gx + gy * gy), 0.03f * gE)
+        val reachK = cohesionReach
+        for (i in 0 until n) {
+            if (isBox(i) || ghost[i]) continue
+            for (j in i + 1 until n) {
+                if (isBox(j) || ghost[j]) continue
+                val dx = x[j] - x[i]; val dy = y[j] - y[i]
+                val d0 = (r[i] + r[j]) * coreK
+                val range = d0 + reachK * min(r[i], r[j])
+                val d2 = dx * dx + dy * dy
+                if (d2 >= range * range) continue
+                val d = sqrt(d2)
+                if (d <= d0 || d < 1e-3f) continue
+                val f = a0 * sin(PI.toFloat() * (d - d0) / (range - d0)) * h
+                val nx = dx / d; val ny = dy / d
+                vx[i] += nx * f; vy[i] += ny * f
+                vx[j] -= nx * f; vy[j] -= ny * f
+            }
+        }
+    }
 
     private fun airDrag(h: Float) {
         val g = sqrt(gx * gx + gy * gy).coerceAtLeast(1f)
@@ -1134,8 +1171,11 @@ class PhysicsWorld {
         val vcy = vy[i] + av[i] * rx
         val vn = vcx * nx + vcy * ny
         if (vn >= 0f) return
-        if (-vn > impactMin && -vn > impactMax) impactMax = -vn
-        noteHit(i, -vn, nx, ny)
+        // trzymane palcem i wciskane w ścianę: bez wibracji i bez „uderzeń” co klatkę
+        if (!grabbed[i]) {
+            if (-vn > impactMin && -vn > impactMax) impactMax = -vn
+            noteHit(i, -vn, nx, ny)
+        }
         val e = if (-vn > restThreshold) restitution else 0f
         val rn = rx * ny - ry * nx
         val jn = -(1f + e) * vn / (im + ii * rn * rn)
@@ -1178,8 +1218,11 @@ class PhysicsWorld {
         noteSupport(i, -nx, -ny)
         val vn = vx[i] * nx + vy[i] * ny
         if (vn >= 0f) return
-        if (-vn > impactMin && -vn > impactMax) impactMax = -vn
-        noteHit(i, -vn, nx, ny)
+        // trzymane palcem i wciskane w ścianę: bez wibracji i bez „uderzeń” co klatkę
+        if (!grabbed[i]) {
+            if (-vn > impactMin && -vn > impactMax) impactMax = -vn
+            noteHit(i, -vn, nx, ny)
+        }
         val e = if (-vn > restThreshold) restitution else 0f
         val jn = -(1f + e) * vn
         val tX = -ny

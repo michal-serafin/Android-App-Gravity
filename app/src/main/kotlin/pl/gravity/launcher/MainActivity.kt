@@ -665,12 +665,14 @@ class MainActivity : Activity(), HomePage.Host, DockView.Host, Workspace.Listene
         homeSim.slime.water = prefs.ultraGel
         if (!prefs.ultraGel) for (p in workspace.pages) p.clearWater()
         homeSim.slime.wateriness = prefs.wateriness
+        homeSim.world.cohesion = prefs.cohesion
         if (prefs.ultraGel) {
             // woda: krople się nie odbijają, prawie bez tarcia spływają po sobie i rozlewają warstwami, nie obracają się
             homeSim.world.restitution = 0f
             homeSim.world.bodyRestitution = 0f
             val wq = prefs.wateriness * 2f   // skala sprzed ostatniej zmiany (50% = dawne 100%)
-            homeSim.world.friction = (0.1f - 0.13f * wq).coerceAtLeast(0.01f)
+            // tarcie między kroplami 4% (przy zerowym zachowywały się dziwnie – ślizgały się bez końca)
+            homeSim.world.friction = 0.04f
             homeSim.world.surfaceFriction = (0.07f - 0.1f * wq).coerceAtLeast(0.005f)
             homeSim.world.rotation = false
             homeSim.world.terminalSpeed = 2200f * resources.displayMetrics.density
