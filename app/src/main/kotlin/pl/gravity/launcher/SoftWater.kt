@@ -55,6 +55,8 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
     /** środki kropli z bieżącej iteracji (strona wypychania z przeszkód) */
     private var ccx = FloatArray(0); private var ccy = FloatArray(0)
     private var touch = BooleanArray(0)
+    /** łączne przesunięcie widżetu przez wodę w tej klatce (do prędkości na koniec kroku) */
+    private var boxDx = FloatArray(0); private var boxDy = FloatArray(0); private var boxDa = FloatArray(0)
     /** punkt dociśnięty w ostatnim przejściu zderzeń (sąsiad, widżet, ściana) – pole odzyskują pozostałe */
     private var pressed = BooleanArray(0)
 
@@ -84,6 +86,7 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
         lastVx = FloatArray(c); lastVy = FloatArray(c)
         bx0 = FloatArray(c); by0 = FloatArray(c); bx1 = FloatArray(c); by1 = FloatArray(c)
         ccx = FloatArray(c); ccy = FloatArray(c)
+        boxDx = FloatArray(c); boxDy = FloatArray(c); boxDa = FloatArray(c)
         val pd = pending
         pending = null
         for (i in 0 until c) {
@@ -316,6 +319,7 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
                 }
             }
         }
+        boxVelocities(dt)
         for (i in 0 until n) if (soft(i)) {
             // zabezpieczenie: zapadnięta albo zepsuta kropla wraca jako świeża (zamiast utknąć niewidoczna)
             if (!healthy(i)) initBody(i) else writeBack(i)
@@ -332,6 +336,32 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
         bounds()
         for (i in 0 until n) if (soft(i)) boxes(i, h)
         for (i in 0 until n) if (soft(i)) walls(i)
+    }
+
+    /**
+     * Widżet odepchnięty przez wodę: woda tylko wyhamowuje ruch w swoją stronę (najwyżej do zera), nie odbija.
+     * Dawniej każda poprawka dodawała prędkość przesunięcie/podkrok – 3× za dużo – i widżet podskakiwał na
+     * kroplach bez końca (symulacja nigdy nie zasypiała).
+     */
+    private fun boxVelocities(dt: Float) {
+        for (o in 0 until min(n, w.n)) {
+            val dx = boxDx[o]; val dy = boxDy[o]; val da = boxDa[o]
+            boxDx[o] = 0f; boxDy[o] = 0f; boxDa[o] = 0f
+            if (!w.isBox(o)) continue
+            val d = sqrt(dx * dx + dy * dy)
+            if (d > 1e-4f) {
+                val nx = dx / d; val ny = dy / d
+                val vn = w.vx[o] * nx + w.vy[o] * ny
+                if (vn < 0f) {
+                    val add = min(-vn, d / dt)
+                    w.vx[o] += nx * add; w.vy[o] += ny * add
+                }
+            }
+            if (da != 0f && w.av[o] * da < 0f) {
+                val add = min(abs(w.av[o]), abs(da) / dt)
+                w.av[o] += if (da > 0f) add else -add
+            }
+        }
     }
 
     /** pole stałe (twardo): przesunięcie punktów wzdłuż gradientu pola */
@@ -509,7 +539,7 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
                     val mx = -nx * wb * sc; val my = -ny * wb * sc
                     val da = -wi * rn * sc
                     w.x[o] += mx; w.y[o] += my; w.ang[o] += da
-                    w.vx[o] += mx / h; w.vy[o] += my / h; w.av[o] += da / h
+                    boxDx[o] += mx; boxDy[o] += my; boxDa[o] += da
                 }
             }
         }
