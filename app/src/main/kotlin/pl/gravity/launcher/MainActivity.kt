@@ -614,7 +614,12 @@ class MainActivity : Activity(), HomePage.Host, DockView.Host, Workspace.Listene
     }
 
     private fun bindHome(current: Int) {
-        if (::workspace.isInitialized) captureOffsets()
+        if (::workspace.isInitialized) {
+            captureOffsets()
+            // stare strony odpinamy od fizyki: inaczej dalej były jej słuchaczem – niewidoczne krople leżały na dole,
+            // a wspólny widok widżetu (ten sam w nowej stronie) spadał przez widoczne ikony i stawał na tych kroplach
+            for (p in workspace.pages) if (p.inGravity) p.detachGravity()
+        }
         val apps = appMap()
         val px = iconPx
         val labels = prefs.labels
@@ -721,7 +726,17 @@ class MainActivity : Activity(), HomePage.Host, DockView.Host, Workspace.Listene
     private fun reenterGravity() {
         if (!prefs.gravityMode) return
         val page = currentPage() ?: return
-        if (page.width == 0) return
+        if (page.width == 0) {
+            // świeżo zbudowana strona (np. po aktualizacji aplikacji) nie ma jeszcze rozmiaru – wejdź po ułożeniu,
+            // zamiast po cichu zostawić ją na siatce
+            page.addOnLayoutChangeListener(object : View.OnLayoutChangeListener {
+                override fun onLayoutChange(v: View, l: Int, t: Int, r: Int, b: Int, ol: Int, ot: Int, or_: Int, ob: Int) {
+                    v.removeOnLayoutChangeListener(this)
+                    if (v.width > 0) root.post { if (currentPage() === v) reenterGravity() }
+                }
+            })
+            return
+        }
         page.enterGravity(homeSim)
         updateLive()
     }
