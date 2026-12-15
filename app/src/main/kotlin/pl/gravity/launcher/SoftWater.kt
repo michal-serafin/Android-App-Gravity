@@ -429,7 +429,27 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
                     val s2 = nvx * nvx + nvy * nvy
                     if (s2 > lim * lim) { val k = lim / sqrt(s2); nvx *= k; nvy *= k }
                     vx[j] = nvx; vy[j] = nvy
-                    if (nvx * nvx + nvy * nvy > SLEEP_V * SLEEP_V * density * density) anyFast = true
+                }
+            }
+            // lepkość obrysu: prędkość punktu dąży do średniej sąsiadów – wygasza drgania i zygzaki obrysu, ale
+            // (w przeciwieństwie do wygładzania położeń) nie ciągnie kropli do kuli, więc nie psuje suwaka płynności.
+            // Bez niej, przy słabym wygładzaniu, obrysy stale drżały i na prawie płasko leżącym telefonie
+            // co chwilę obsuwały stertę (pulpit nie zasypiał ~20 s)
+            val vs = (VEL_SMOOTH_RATE * h).coerceAtMost(0.25f)
+            val fast2 = SLEEP_V * SLEEP_V * density * density
+            for (i in 0 until n) {
+                if (!soft(i)) continue
+                val b = i * K
+                for (k in 0 until K) {
+                    val kp = if (k == 0) K - 1 else k - 1
+                    val kn = if (k == K - 1) 0 else k + 1
+                    gxs[k] = 0.5f * (vx[b + kp] + vx[b + kn]) - vx[b + k]
+                    gys[k] = 0.5f * (vy[b + kp] + vy[b + kn]) - vy[b + k]
+                }
+                for (k in 0 until K) {
+                    val j = b + k
+                    vx[j] += vs * gxs[k]; vy[j] += vs * gys[k]
+                    if (vx[j] * vx[j] + vy[j] * vy[j] > fast2) anyFast = true
                 }
             }
         }
@@ -890,6 +910,8 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
          * a przy 0% bez zmian; zygzaków dalej brak.
          */
         private const val SMOOTH_N = 0.001f
+        /** lepkość obrysu (1/s): zygzak wygasa w ~10 ms, spłaszczanie się kropli w ~50 ms */
+        private const val VEL_SMOOTH_RATE = 50f
         /** tarcie o ściany i widżety: jak szybko gaśnie ślizg (1/s) */
         private const val FRICTION_RATE = 2.5f
         /** tarcie kropla–kropla (1/s) – łagodne: stos płynie przy przechyle, ale nie pełznie bez końca */
