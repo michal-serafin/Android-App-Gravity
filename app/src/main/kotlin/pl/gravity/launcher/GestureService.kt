@@ -207,14 +207,23 @@ class GestureService : AccessibilityService(), RecentsOverlay.Host {
      */
     fun onHomeShown(): Boolean {
         if (recents.showing && !recents.closingAnim) recents.closeNow()
-        // przekierowanie tylko dla ekranu POCO i tylko do aplikacji, której nie zamknięto
-        val redirect = !Prefs(this).ownRecents && recentsSession() && !clearAllPressed && backToLastApp()
+        // przekierowanie tylko dla ekranu POCO i tylko przy 3 przyciskach (tam „wstecz” obsługuje POCO i idzie
+        // na pulpit). Przy gestach „wstecz” robi pasek krawędzi (backToLastApp od razu), a pulpit po ostatnich
+        // pojawia się też po usunięciu ostatniej karty – odesłanie uruchamiało wtedy z powrotem właśnie
+        // zamkniętą aplikację (slajd / czarne mignięcie zimnego startu)
+        val redirect = !Prefs(this).ownRecents && !edgeGestures() && recentsSession() && !clearAllPressed && backToLastApp()
         endRecents()
         if (!redirect) lastApp = null
         return redirect
     }
 
+    /** paski gestów (wstecz z krawędzi) są na ekranie */
+    private fun edgeGestures() = strips.any { it is EdgeStrip }
+
     private fun recentsSession() = recentsOnTop && SystemClock.uptimeMillis() - recentsAt < 120_000
+
+    /** pulpit wraca z ekranu ostatnich (np. po usunięciu ostatniej karty), a nie z aplikacji */
+    fun inRecents() = recentsSession()
 
     private val restoreTransitions = Runnable { fastTransitions(false) }
 

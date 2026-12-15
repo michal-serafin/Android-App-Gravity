@@ -224,6 +224,9 @@ class MainActivity : Activity(), HomePage.Host, DockView.Host, Workspace.Listene
         super.onResume()
         homeVisible = true
         // wyjście z ostatnich otwartych z aplikacji: usługa gestów odsyła do tej aplikacji
+        // powrót z ekranu ostatnich (np. usunięto ostatnią kartę): bez animacji wejścia – przy natychmiastowych
+        // ostatnich nic jej nie zakrywa, więc start od przezroczystych ikon migał samą (ciemną) tapetą
+        val fromRecents = GestureService.instance?.inRecents() == true
         val redirected = GestureService.instance?.onHomeShown() == true
         if (GestureService.instance == null) {
             GestureService.safetyCheck(this)
@@ -231,7 +234,7 @@ class MainActivity : Activity(), HomePage.Host, DockView.Host, Workspace.Listene
         }
         if (enterAnimPending) {
             enterAnimPending = false
-            if (!redirected) playEnterAnim()
+            if (!redirected && !fromRecents) playEnterAnim()
         }
         resumedNow = true
         GestureService.instance?.refresh()
