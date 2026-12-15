@@ -100,6 +100,8 @@ class MainActivity : Activity(), HomePage.Host, DockView.Host, Workspace.Listene
         drawerSim = Simulation(this, sensors, "szuflada")
         homeSim.onActiveChanged = { updateRefreshRate() }
         drawerSim.onActiveChanged = { updateRefreshRate() }
+        homeSim.onCalmChanged = { updateRefreshRate() }
+        drawerSim.onCalmChanged = { updateRefreshRate() }
         awm = AppWidgetManager.getInstance(this)
         widgetHost = AppWidgetHost(applicationContext, WIDGET_HOST_ID)
 
@@ -737,14 +739,21 @@ class MainActivity : Activity(), HomePage.Host, DockView.Host, Workspace.Listene
 
     /** wysokie odświeżanie tylko gdy coś się animuje */
     private fun updateRefreshRate() {
-        val active = homeSim.running || drawerSim.running || drawerAnim?.isRunning == true || drag != null
+        // szybki ruch, przeciąganie, szuflada: 120 Hz; same powoli dojeżdżające krople: zwykłe 60 Hz (bateria)
+        val fast = (homeSim.running && !homeSim.calm) || (drawerSim.running && !drawerSim.calm) ||
+            drawerAnim?.isRunning == true || drag != null
+        val active = fast || homeSim.running || drawerSim.running
         if (Build.VERSION.SDK_INT >= 35) {
-            // lekka prośba o 120 Hz dla widoku – bez zmiany atrybutów okna (ta przebudowuje okno i przycina klatkę)
-            root.requestedFrameRate = if (active) View.REQUESTED_FRAME_RATE_CATEGORY_HIGH else Float.NaN
+            // lekka prośba dla widoku – bez zmiany atrybutów okna (ta przebudowuje okno i przycina klatkę)
+            root.requestedFrameRate = when {
+                fast -> View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
+                active -> View.REQUESTED_FRAME_RATE_CATEGORY_NORMAL
+                else -> Float.NaN
+            }
             return
         }
         val lp = window.attributes
-        val want = if (active) highModeId else 0
+        val want = if (fast) highModeId else 0
         if (lp.preferredDisplayModeId != want) {
             lp.preferredDisplayModeId = want
             window.attributes = lp

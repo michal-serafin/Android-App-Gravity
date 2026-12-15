@@ -33,6 +33,14 @@ class Simulation(ctx: Context, private val sensors: SensorHub, private val name:
     val soft: SoftWater
     var listener: Listener? = null
     var onActiveChanged: ((Boolean) -> Unit)? = null
+    /**
+     * Wszystko już tylko powoli dojeżdża do spoczynku (nikt nie trzyma, telefon nieruchomy): wystarczy zwykłe
+     * odświeżanie ekranu (60 Hz) – połowa kroków fizyki i klatek w długim ogonie uspokajania się kropli
+     */
+    var calm = false
+        private set
+    var onCalmChanged: ((Boolean) -> Unit)? = null
+    private var calmT = 0f
 
     var gravityStrength = 1f
     /** siła reakcji na ruch telefonu (szarpnięcia, obrót w płaszczyźnie ekranu); 1 = pełna fizyka, 0 = brak */
@@ -89,8 +97,38 @@ class Simulation(ctx: Context, private val sensors: SensorHub, private val name:
         onActiveChanged?.invoke(true)
     }
 
+    private fun setCalm(v: Boolean) {
+        calmT = 0f
+        if (calm == v) return
+        calm = v
+        onCalmChanged?.invoke(v)
+    }
+
+    /** wolno = najszybsze ciało poniżej ~[CALM_V] dp/s przez chwilę; z powrotem szybko od razu powyżej [FAST_V] */
+    private fun updateCalm(dt: Float) {
+        val w = world
+        var v2 = 0f
+        var held = false
+        for (i in 0 until w.n) {
+            if (w.grabbed[i]) held = true
+            val spin = w.av[i] * w.r[i]
+            val s = w.vx[i] * w.vx[i] + w.vy[i] * w.vy[i] + spin * spin
+            if (s > v2) v2 = s
+        }
+        val v = sqrt(v2) / density
+        val shaken = len(sensors.linear) > 0.8f || len(sensors.omega) > 0.4f
+        val fast = held || shaken || squish.busy || v > FAST_V
+        if (calm) {
+            if (fast) setCalm(false)
+        } else if (!fast && v < CALM_V) {
+            calmT += dt
+            if (calmT >= 0.25f) setCalm(true)
+        } else calmT = 0f
+    }
+
     fun stop() {
         if (!running) return
+        setCalm(false)
         running = false
         choreographer.removeFrameCallback(this)
         sensors.refresh()
@@ -116,6 +154,7 @@ class Simulation(ctx: Context, private val sensors: SensorHub, private val name:
         slime.update(dt)        // przed Squish – ten zeruje odczyty uderzeń
         squish.update(dt)
         listener?.onSimFrame()
+        updateCalm(dt)
         if (checkSleep(dt)) stop() else choreographer.postFrameCallback(this)
     }
 
@@ -204,6 +243,11 @@ class Simulation(ctx: Context, private val sensors: SensorHub, private val name:
     }
 
     private var calmWindows = 0
+
+    private companion object {
+        const val CALM_V = 120f
+        const val FAST_V = 300f
+    }
 
     private fun len(v: FloatArray) = sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
 
