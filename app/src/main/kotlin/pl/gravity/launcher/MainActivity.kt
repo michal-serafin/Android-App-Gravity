@@ -685,6 +685,7 @@ class MainActivity : Activity(), HomePage.Host, DockView.Host, Workspace.Listene
         homeSim.slime.wateriness = prefs.wateriness
         homeSim.world.cohesion = prefs.cohesion
         homeSim.soft.fluidity = prefs.wateriness
+        homeSim.soft.consistency = prefs.blobConsistency
         homeSim.soft.enabled = prefs.ultraGel && prefs.softWater
         if (prefs.ultraGel) {
             // woda: krople się nie odbijają, prawie bez tarcia spływają po sobie i rozlewają warstwami, nie obracają się

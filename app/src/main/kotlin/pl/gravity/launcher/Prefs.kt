@@ -68,6 +68,10 @@ class Prefs(ctx: Context) {
         set(v) = putF("wateriness", v)
 
     /** ultra-żel: ikony na pulpicie rozpływają się i leżą warstwami */
+    /** konsystencja kropli (lepkość) 0..1, 0.5 = dotychczasowa */
+    var blobConsistency: Float
+        get() = f("blob_consistency", 0.5f); set(v) = putF("blob_consistency", v)
+
     var ultraGel: Boolean
         get() = b("ultra_gel", false); set(v) = putB("ultra_gel", v)
 

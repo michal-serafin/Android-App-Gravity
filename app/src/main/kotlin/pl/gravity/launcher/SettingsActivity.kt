@@ -95,11 +95,12 @@ class SettingsActivity : Activity() {
         switch(tr("Ultra-gel (icons flow like water)", "Ultra-żel (ikony płyną jak woda)"), prefs.ultraGel) { prefs.ultraGel = it }
         switch(tr("Water without a core (soft drops)", "Woda bez rdzenia (miękkie krople)"), prefs.softWater) { prefs.softWater = it }
         // TEST: suwak do strojenia ultra-żelu (do usunięcia po wyborze wartości)
-        seek(tr("Shape fluidity (test)", "Płynność kształtu (test)"), 0f, 1f, prefs.wateriness, ::pct) { prefs.wateriness = it }
+        seek(tr("Shape fluidity (test)", "Płynność kształtu (test)"), 0f, 1.5f, prefs.wateriness, ::pct) { prefs.wateriness = it }
+        seek(tr("Drop consistency (thick ↔ runny)", "Konsystencja kropli (gęsta ↔ rzadka)"), 0f, 1f, 1f - prefs.blobConsistency, ::pct) { prefs.blobConsistency = 1f - it }
         seek(tr("Mass cohesion (test)", "Spójność masy (test)"), 0f, 1f, prefs.cohesion, ::pct) { prefs.cohesion = it }
         hint(tr(
-            "Home screen: icons become slime drops that spread when lying, wobble and flow over each other. Touch and collisions follow the drop shape.",
-            "Pulpit: ikony stają się kroplami slime'u, które leżąc rozlewają się, falują i spływają po sobie. Dotyk i zderzenia liczą kształt kropli.",
+            "Home screen: icons become slime drops that spread when lying, wobble and flow over each other. Touch and collisions follow the drop shape. Fluidity: how far a drop spreads (above 100% into a flat puddle). Consistency: left thick like gel (changes shape slowly), right runny (wobbles fast).",
+            "Pulpit: ikony stają się kroplami slime'u, które leżąc rozlewają się, falują i spływają po sobie. Dotyk i zderzenia liczą kształt kropli. Płynność: jak bardzo kropla się rozlewa (powyżej 100% – w płaską kałużę). Konsystencja: w lewo gęsta jak żel (kształt zmienia powoli), w prawo rzadka (szybko faluje).",
         ))
         switch(tr("Icons rotate", "Obracanie się ikon"), prefs.rotation) { prefs.rotation = it }
         switch(tr("Gravity button on home screen", "Przycisk grawitacji na pulpicie"), prefs.showGravityButton) { prefs.showGravityButton = it }

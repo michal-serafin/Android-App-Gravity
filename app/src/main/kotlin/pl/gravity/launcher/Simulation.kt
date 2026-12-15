@@ -199,6 +199,8 @@ class Simulation(ctx: Context, private val sensors: SensorHub, private val name:
 
     /** jak długo pętla działa bez przerwy (diagnostyka „nie zasypia”) */
     private var runFor = 0f
+    private var lastResets = 0
+    private var lastUntangles = 0
 
     fun resetSleepCheck() {
         checkTimer = 0f
@@ -237,6 +239,10 @@ class Simulation(ctx: Context, private val sensors: SensorHub, private val name:
             if (a > maxAv) maxAv = a
         }
         resetSleepCheck()
+        if (soft.resets != lastResets || soft.untangles != lastUntangles) {
+            android.util.Log.d("GravitySim", "$name: kropla odbudowana ${soft.resets - lastResets}×, rozplątana ${soft.untangles - lastUntangles}× (maxD=%.1fdp)".format(maxD / density))
+            lastResets = soft.resets; lastUntangles = soft.untangles
+        }
         val calm = len(sensors.linear) < 0.8f && len(sensors.omega) < 0.4f
         runFor += 0.4f
         if (runFor > 8f) android.util.Log.d("GravitySim", "$name nie śpi %.0fs: maxD=%.1fdp maxAv=%.2f calm=%b lin=%.2f omg=%.2f soft.busy=%b slime.busy=%b g=(%.0f,%.0f,%.0f) 60Hz=%b"

@@ -37,8 +37,20 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
 
     /** płynność kształtu (suwak 0…1): mało = okrągła kropla, dużo = kałuża */
     var fluidity = 0.12f
+    /**
+     * Konsystencja kropli 0..1 (suwak): lepkość – 0 = rzadka (szybko faluje, od razu zmienia kształt),
+     * 0.5 = jak dotąd, 1 = gęsta jak żel (kształt zmienia powoli). Mnożnik lepkości 0.25×…4×.
+     */
+    var consistency = 0.5f
+    /** zasięg kropli (promienie) – powyżej 100% płynności rośnie, żeby kałuża mogła się dalej rozlać */
+    private var reachMax = MAX_REACH
+    private var outlineVisc = VEL_SMOOTH_RATE
+    private var smoothN = SMOOTH_N
 
     var busy = false
+    /** diagnostyka „skoków”: ile razy kropla została odbudowana od zera / rozplątana */
+    var resets = 0
+    var untangles = 0
         private set
 
     private var n = -1
@@ -138,7 +150,7 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
         var cx = 0f; var cy = 0f
         for (k in 0 until K) { cx += px[b + k]; cy += py[b + k] }
         cx /= K; cy /= K
-        val lim = w.r[i] * (MAX_REACH + 0.6f)
+        val lim = w.r[i] * (reachMax + 0.6f)
         for (k in 0 until K) {
             val dx = px[b + k] - cx; val dy = py[b + k] - cy
             if (dx * dx + dy * dy > lim * lim) return false
@@ -296,8 +308,15 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
         // przy 100% kropla rozlewa się w kałużę
         val s = ((fluidity - 0.5f) / 0.5f).coerceIn(0f, 1f)
         val sm = s * s * (3f - 2f * s)
-        val tension = gRef * (0.25f * (1f - sm) + 0.008f * sm + 6f * exp(-11f * fluidity))
-        val visc = 7f
+        // 100–150%: napięcie spada dalej (do 1/5), a kałuża może sięgać dalej (do 2× zasięgu)
+        val over = ((fluidity - 1f) / 0.5f).coerceIn(0f, 1f)
+        val tension = gRef * ((0.25f * (1f - sm) + 0.008f * sm) * (1f - 0.8f * over) + 6f * exp(-11f * fluidity))
+        reachMax = MAX_REACH * (1f + over)
+        // wygładzenie w poprzek też działa jak napięcie – powyżej 100% znika (zygzaki gasi lepkość obrysu)
+        smoothN = SMOOTH_N * (1f - over)
+        val viscMul = 0.25f * Math.pow(16.0, consistency.coerceIn(0f, 1f).toDouble()).toFloat()
+        val visc = 7f * viscMul
+        outlineVisc = VEL_SMOOTH_RATE * viscMul
         val maxV = w.maxSpeed
         val depen = MAX_DEPEN * density
         val rebound = MAX_REBOUND * density
@@ -435,7 +454,7 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
             // (w przeciwieństwie do wygładzania położeń) nie ciągnie kropli do kuli, więc nie psuje suwaka płynności.
             // Bez niej, przy słabym wygładzaniu, obrysy stale drżały i na prawie płasko leżącym telefonie
             // co chwilę obsuwały stertę (pulpit nie zasypiał ~20 s)
-            val vs = (VEL_SMOOTH_RATE * h).coerceAtMost(0.25f)
+            val vs = (outlineVisc * h).coerceAtMost(0.25f)
             val fast2 = SLEEP_V * SLEEP_V * density * density
             for (i in 0 until n) {
                 if (!soft(i)) continue
@@ -456,10 +475,10 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
         boxVelocities(dt)
         for (i in 0 until n) if (soft(i)) {
             // zabezpieczenie: zapadnięta albo zepsuta kropla wraca jako świeża (zamiast utknąć niewidoczna)
-            if (!healthy(i)) { initBody(i); continue }
+            if (!healthy(i)) { initBody(i); resets++; continue }
             // zawinięta (obrys obiega środek dwa razy albo przecina sam siebie): pole ze znakiem wyglądało na
             // pełne, a widać było jedną pętlę – kroplę o połowie wielkości. Punkty po kolei wokół środka.
-            if (tangled(i)) untangle(i)
+            if (tangled(i)) { untangle(i); untangles++ }
             writeBack(i)
         }
         var grab = false
@@ -543,7 +562,7 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
         for (k in 0 until K) { cx += px[b + k]; cy += py[b + k] }
         cx /= K; cy /= K
         ccx[i] = cx; ccy[i] = cy
-        val lim = w.r[i] * MAX_REACH
+        val lim = w.r[i] * reachMax
         for (k in 0 until K) {
             val dx = px[b + k] - cx; val dy = py[b + k] - cy
             val d2 = dx * dx + dy * dy
@@ -588,8 +607,8 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
             if (tl > 1e-4f) { ttx /= tl; tty /= tl }
             val along = lx * ttx + ly * tty
             val nx = lx - along * ttx; val ny = ly - along * tty
-            gxs[k] = along * ttx * SMOOTH_T + nx * SMOOTH_N
-            gys[k] = along * tty * SMOOTH_T + ny * SMOOTH_N
+            gxs[k] = along * ttx * SMOOTH_T + nx * smoothN
+            gys[k] = along * tty * SMOOTH_T + ny * smoothN
         }
         for (k in 0 until K) { px[b + k] += gxs[k]; py[b + k] += gys[k] }
     }
