@@ -320,8 +320,17 @@ class PhysicsWorld {
             val c = cos(ang[i]); val s = sin(ang[i])
             val rx = pinLX[i] * c - pinLY[i] * s
             val ry = pinLX[i] * s + pinLY[i] * c
-            val tvx = (tx[i] - (x[i] + rx)) / h
-            val tvy = (ty[i] - (y[i] + ry)) / h
+            // cel gwoździa tak, żeby obrys nie wyszedł za ekran: palec może jechać dalej, widżet staje przy
+            // krawędzi (ściany wpychające środek szarpały nim pod palcem, a bez nich wyjeżdżał poza pulpit)
+            var gx0 = tx[i]; var gy0 = ty[i]
+            if (isBox(i)) {
+                val ax = ex(i); val ay = ey(i)
+                val cx = (gx0 - rx).coerceIn(left + ax, max(left + ax, right - ax))
+                val cy = (gy0 - ry).coerceIn(top + ay, max(top + ay, bottom - ay))
+                gx0 = cx + rx; gy0 = cy + ry
+            }
+            val tvx = (gx0 - (x[i] + rx)) / h
+            val tvy = (gy0 - (y[i] + ry)) / h
             val dvx = tvx - (vx[i] - av[i] * ry)
             val dvy = tvy - (vy[i] + av[i] * rx)
             val im = invM[i]

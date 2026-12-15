@@ -291,8 +291,12 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
         val h = dt / sub
         lastH = h
         val gRef = max(sqrt(w.gx * w.gx + w.gy * w.gy + w.gz * w.gz), 1f)
-        // napięcie: przy płynności 0 kropla prawie okrągła, przy ~12% rozlana w miękką kroplę, wyżej kałuża
-        val tension = gRef * (0.25f + 6f * exp(-11f * fluidity))
+        // napięcie: przy płynności 0 kropla prawie okrągła, przy ~12% rozlana w miękką kroplę; od połowy suwaka
+        // napięcie dalej spada (dawniej stawało na 0.25 g – nawet na 100% krople trzymały kuliste kształty),
+        // przy 100% kropla rozlewa się w kałużę
+        val s = ((fluidity - 0.5f) / 0.5f).coerceIn(0f, 1f)
+        val sm = s * s * (3f - 2f * s)
+        val tension = gRef * (0.25f * (1f - sm) + 0.008f * sm + 6f * exp(-11f * fluidity))
         val visc = 7f
         val maxV = w.maxSpeed
         val depen = MAX_DEPEN * density
@@ -608,9 +612,9 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
             if (bx1[i] < ox - ext || bx0[i] > ox + ext || by1[i] < oy - ext || by0[i] > oy + ext) continue
             val c = cos(w.ang[o]); val s = sin(w.ang[o])
             val held = w.grabbed[o]
-            // trzymany palcem widżet też ustępuje wodzie (dawniej nieskończona masa: wciśnięty w dół – poza
-            // ekran, bo trzymany nie ma ścian – zgniatał krople o podłogę i zostawały pod nim małe i płaskie)
-            val wb = w.invM[o]
+            // trzymany palcem: idzie za palcem (woda go nie przesuwa – inaczej palec dociągał go z powrotem
+            // i skakał); za ekran już nie wyjedzie, więc nie wgniata kropli w podłogę
+            val wb = if (held) 0f else w.invM[o]
             val wi = if (held || !w.rotation) 0f else w.invI[o]
             for (k in 0 until K) {
                 val j = b + k
