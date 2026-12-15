@@ -62,8 +62,11 @@
             </intent-filter>
         </activity>
 
+        <!-- bez karty w ostatnich: POCO przy usunięciu karty zabija cały proces aplikacji (SwipeUpClean),
+             a to też pulpit i gesty – pulpit startował od nowa -->
         <activity
             android:name=".SettingsActivity"
+            android:excludeFromRecents="true"
             android:exported="true"
             android:label="@string/settings_label"
             android:taskAffinity="pl.gravity.launcher.settings"
@@ -80,6 +83,7 @@
         <!-- szybka instrukcja: przy pierwszym uruchomieniu i z przycisku na dole ustawień -->
         <activity
             android:name=".GuideActivity"
+            android:excludeFromRecents="true"
             android:exported="false"
             android:taskAffinity="pl.gravity.launcher.settings"
             android:theme="@style/Theme.Gravity.Settings" />
