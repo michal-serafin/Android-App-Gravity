@@ -300,6 +300,7 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
         val visc = 7f
         val maxV = w.maxSpeed
         val depen = MAX_DEPEN * density
+        val rebound = MAX_REBOUND * density
         var anyFast = false
         repeat(sub) {
             // --- siły → prędkości, przewidywane położenia
@@ -402,6 +403,9 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
                             val k = 1f - frDrop
                             nvx -= (ux - vn * nx) * k
                             nvy -= (uy - vn * ny) * k
+                            // krople po zderzeniu nie odskakują od siebie (woda nie jest sprężysta): rozjeżdżają
+                            // się najwyżej powoli – tylko odbiera energię, więc nie rozkręca drgań w stosie
+                            if (vn > rebound) { nvx -= (vn - rebound) * nx; nvy -= (vn - rebound) * ny }
                         } else {
                             // ściana albo widżet: niesprężysty styk + tarcie, względem ruchu przeszkody
                             var rvx = 0f; var rvy = 0f
@@ -413,7 +417,15 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
                             nvy = rvy + tvy * frWall + max(vn, 0f) * ny
                         }
                     }
-                    val lim = sqrt(pvx * pvx + pvy * pvy) + depen
+                    // więzy mogą punkt zatrzymać, ale nie odbić go z powrotem szybciej niż [MAX_REBOUND]:
+                    // szybka kropla wbita w sąsiada była wypychana i zawracała z prawie pełną prędkością („wyrzut”)
+                    val ps = sqrt(pvx * pvx + pvy * pvy)
+                    if (ps > 1f) {
+                        val ux = pvx / ps; val uy = pvy / ps
+                        val back = -(nvx * ux + nvy * uy)
+                        if (back > rebound) { nvx += (back - rebound) * ux; nvy += (back - rebound) * uy }
+                    }
+                    val lim = ps + depen
                     val s2 = nvx * nvx + nvy * nvy
                     if (s2 > lim * lim) { val k = lim / sqrt(s2); nvx *= k; nvy *= k }
                     vx[j] = nvx; vy[j] = nvy
@@ -860,6 +872,8 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
         private const val ITERS = 5
         /** ile więzy (wypychanie, pole) mogą dodać do prędkości punktu (dp/s) */
         private const val MAX_DEPEN = 300f
+        /** najszybsze odbicie po zderzeniu (dp/s) – woda nie odskakuje */
+        private const val MAX_REBOUND = 60f
         /** krople, których środki są bliżej niż ta część sumy ich zasięgów, są rozpychane całe */
         private const val CORE_SEP = 0.7f
         /** waga dociśniętych punktów przy odzyskiwaniu pola w trakcie kroku */
