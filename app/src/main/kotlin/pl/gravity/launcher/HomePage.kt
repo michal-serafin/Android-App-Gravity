@@ -18,6 +18,7 @@ import android.view.animation.OvershootInterpolator
 import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
@@ -329,8 +330,12 @@ class HomePage(ctx: Context, private val host: Host) : ViewGroup(ctx), Simulatio
                 w.r[i] = v.bodyRadius
                 refR = v.bodyRadius
             } else {
-                w.hw[i] = v.width / 2f
-                w.hh[i] = v.height / 2f
+                // pudełko z tego, co widżet naprawdę rysuje – widok ma przezroczyste marginesy (padding hosta,
+                // tło widżetu mniejsze niż ramka) i krople odbijały się od powietrza obok widżetu
+                // (tylko widżety systemowe; wbudowany zegar zostaje pełnym prostokątem)
+                val ins = if (v is AppWidgetHostView) bodyInsets(v) else floatArrayOf(0f, 0f)
+                w.hw[i] = (v.width / 2f - ins[0]).coerceAtLeast(v.width * 0.2f)
+                w.hh[i] = (v.height / 2f - ins[1]).coerceAtLeast(v.height * 0.2f)
                 w.r[i] = hypot(w.hw[i], w.hh[i])
             }
         }
@@ -341,6 +346,42 @@ class HomePage(ctx: Context, private val host: Host) : ViewGroup(ctx), Simulatio
         s.listener = this
         s.resetSleepCheck()
         s.wake()
+    }
+
+    /**
+     * Przezroczyste marginesy widżetu [poziomo, pionowo] w px: mniejszy z lewego/prawego i z górnego/dolnego
+     * (pudełko fizyki jest wyśrodkowane na widoku, więc bierzemy bezpieczniejszy). Liczone z małego zrzutu
+     * widoku raz na rozmiar; gdy nie da się go narysować (np. bitmapy sprzętowe) – brak marginesów, jak dawniej.
+     */
+    private fun bodyInsets(v: View): FloatArray {
+        val key = "${v.width}x${v.height}"
+        (v.getTag(R.id.tag_widget_body) as? Pair<*, *>)?.let { if (it.first == key) return it.second as FloatArray }
+        val out = floatArrayOf(0f, 0f)
+        if (v.width < 8 || v.height < 8) return out
+        runCatching {
+            val sc = 0.25f
+            val bw = max(1, (v.width * sc).roundToInt()); val bh = max(1, (v.height * sc).roundToInt())
+            val bmp = android.graphics.Bitmap.createBitmap(bw, bh, android.graphics.Bitmap.Config.ARGB_8888)
+            val cv = Canvas(bmp)
+            cv.scale(sc, sc)
+            v.draw(cv)
+            val row = IntArray(bw)
+            var x0 = bw; var x1 = -1; var y0 = bh; var y1 = -1
+            for (y in 0 until bh) {
+                bmp.getPixels(row, 0, bw, 0, y, bw, 1)
+                for (x in 0 until bw) if ((row[x] ushr 24) > 24) {
+                    if (x < x0) x0 = x; if (x > x1) x1 = x
+                    if (y < y0) y0 = y; if (y > y1) y1 = y
+                }
+            }
+            bmp.recycle()
+            if (x1 >= x0 && y1 >= y0) {
+                out[0] = min(x0, bw - 1 - x1) / sc
+                out[1] = min(y0, bh - 1 - y1) / sc
+            }
+        }
+        v.setTag(R.id.tag_widget_body, key to out)
+        return out
     }
 
     /** odłącz od fizyki, ale zostaw ikony tam, gdzie leżą (np. przy przejściu na inny pulpit) */
