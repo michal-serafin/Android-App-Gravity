@@ -413,7 +413,14 @@ class MainActivity : Activity(), HomePage.Host, DockView.Host, Workspace.Listene
             val pkg = ComponentName.unflattenFromString(item.provider.substringBeforeLast('#'))?.packageName ?: return false
             return !installed(pkg)
         }
-        for (p in model.pages) if (p.removeAll { (!it.isWidget && gone(it.appKey)) || widgetGone(it) }) changed = true
+        for (p in model.pages) if (p.removeAll { item ->
+                if (widgetGone(item)) {
+                    // zwolnij identyfikator u systemu (jak przy ręcznym usunięciu widżetu)
+                    widgetViews.remove(item.widgetId)
+                    runCatching { widgetHost.deleteAppWidgetId(item.widgetId) }
+                    true
+                } else !item.isWidget && gone(item.appKey)
+            }) changed = true
         if (model.dock.removeAll { gone(it) }) changed = true
         if (changed) model.save()
         bindHome(if (imported) 0 else workspace.currentPage)

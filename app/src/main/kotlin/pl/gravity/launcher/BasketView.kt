@@ -430,7 +430,8 @@ class BasketView(ctx: Context, private val sim: Simulation, private val host: Ho
                 if (g != null && g.body < w.n) {
                     w.grabbed[g.body] = false
                     removeCallbacks(longPress)
-                    if (!g.moved && !longFired && e.eventTime - g.t < longMs) {
+                    // krótsze niż MIN_TAP_MS to muśnięcie dłonią, nie stuknięcie (jak na pulpicie i w doku)
+                    if (!g.moved && !longFired && e.eventTime - g.t < longMs && e.eventTime - g.t >= MIN_TAP_MS) {
                         if (g.body < items.size) host.onBasketTap(items[g.body].app, iconRect(g.body))
                     } else if (g.moved) {
                         vt.computeCurrentVelocity(1000, maxFling)

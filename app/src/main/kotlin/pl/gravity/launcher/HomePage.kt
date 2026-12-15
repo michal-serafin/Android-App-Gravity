@@ -198,6 +198,7 @@ class HomePage(ctx: Context, private val host: Host) : ViewGroup(ctx), Simulatio
     private var longFired = false
     private var dragging = false
     private var widgetDown = false
+    private var downT = 0L
 
     private val longPress = Runnable {
         longFired = true
@@ -265,7 +266,7 @@ class HomePage(ctx: Context, private val host: Host) : ViewGroup(ctx), Simulatio
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downIndex = indexAt(e.x, e.y)
-                downX = e.x; downY = e.y
+                downX = e.x; downY = e.y; downT = e.eventTime
                 widgetDown = false
                 moved = false; longFired = false; dragging = false
                 postDelayed(longPress, longMs)
@@ -281,7 +282,8 @@ class HomePage(ctx: Context, private val host: Host) : ViewGroup(ctx), Simulatio
             MotionEvent.ACTION_UP -> {
                 removeCallbacks(longPress)
                 if (dragging) host.onDragEnd(e.rawX, e.rawY, false)
-                else if (!moved && !longFired && downIndex in items.indices && !items[downIndex].isWidget) {
+                else if (!moved && !longFired && downIndex in items.indices && !items[downIndex].isWidget &&
+                    e.eventTime - downT >= MIN_TAP_MS) {
                     host.onItemTap(this, items[downIndex], itemViews[downIndex])
                 } else if (!moved && !longFired && downIndex !in items.indices) {
                     emptyTap(e.x, e.y, e.eventTime)
