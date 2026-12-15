@@ -184,8 +184,10 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
     }
 
     /** obrys nie jest prostym wielokątem: obiega środek nie raz (suma skrętów ≠ 360°) albo krawędzie się krzyżują */
-    private fun tangled(i: Int): Boolean {
-        val b = i * K
+    private fun tangled(i: Int): Boolean = !windingOk(i * K) || crossing(i * K) >= 0
+
+    /** obrys obiega środek dokładnie raz (suma kątów skrętu ±2π) */
+    private fun windingOk(b: Int): Boolean {
         var turn = 0f
         for (k in 0 until K) {
             val kp = if (k == 0) K - 1 else k - 1
@@ -194,8 +196,11 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
             val bx = px[b + kn] - px[b + k]; val by = py[b + kn] - py[b + k]
             turn += kotlin.math.atan2(ax * by - ay * bx, ax * bx + ay * by)
         }
-        if (abs(abs(turn) - 2f * PI.toFloat()) > 1f) return true
-        // krzyżujące się krawędzie (niesąsiednie)
+        return abs(abs(turn) - 2f * PI.toFloat()) <= 1f
+    }
+
+    /** pierwsza para krzyżujących się (niesąsiednich) krawędzi jako e * K + f, albo -1 */
+    private fun crossing(b: Int): Int {
         for (e in 0 until K) {
             val e1 = if (e == K - 1) 0 else e + 1
             val ax = px[b + e]; val ay = py[b + e]; val bx = px[b + e1]; val by = py[b + e1]
@@ -208,18 +213,47 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
                 if ((d1 > 0f) == (d2 > 0f)) continue
                 val d3 = (dx - cx) * (ay - cy) - (dy - cy) * (ax - cx)
                 val d4 = (dx - cx) * (by - cy) - (dy - cy) * (bx - cx)
-                if ((d3 > 0f) != (d4 > 0f)) return true
+                if ((d3 > 0f) != (d4 > 0f)) return e * K + f
             }
         }
-        return false
+        return -1
     }
 
     private val ordA = FloatArray(K)
     private val ordI = IntArray(K)
     private val tmpP = FloatArray(K * 4)
 
-    /** ułóż punkty po kolei wokół środka (prosty wielokąt); pole dopełni się samo w kilku klatkach */
+    /**
+     * Rozplątanie. Najpierw lokalnie (2-opt): krawędzie e i f się przecięły – odwrócenie kolejności punktów
+     * e+1..f usuwa pętelkę, a punkty zostają na miejscu (kształt bez zmian). Dawniej zawsze układaliśmy wszystkie
+     * punkty według kąta wokół środka: dla kropli niewypukłej (np. leżącej na innej jak rogalik) dawało to inny,
+     * błędny kształt – kropla na styku „podskakiwała” zamiast spokojnie się ułożyć (log: 6–12× na 0.4 s).
+     * Pełne ułożenie wokół środka tylko, gdy obrys owinął się podwójnie.
+     */
     private fun untangle(i: Int) {
+        val b = i * K
+        repeat(6) {
+            val c = crossing(b)
+            if (c < 0) {
+                if (windingOk(b)) { if (area(b) < 0f) reverse(b); return }
+                return@repeat
+            }
+            var lo = c / K + 1; var hi = c % K
+            while (lo < hi) { swapPts(b + lo, b + hi); lo++; hi-- }
+        }
+        if (windingOk(b) && crossing(b) < 0) { if (area(b) < 0f) reverse(b); return }
+        sortAround(i)
+    }
+
+    private fun swapPts(a: Int, c: Int) {
+        var t = px[a]; px[a] = px[c]; px[c] = t
+        t = py[a]; py[a] = py[c]; py[c] = t
+        t = vx[a]; vx[a] = vx[c]; vx[c] = t
+        t = vy[a]; vy[a] = vy[c]; vy[c] = t
+    }
+
+    /** ostateczność: punkty po kolei wokół środka (prosty wielokąt); pole dopełni się samo w kilku klatkach */
+    private fun sortAround(i: Int) {
         val b = i * K
         var cx = 0f; var cy = 0f
         for (k in 0 until K) { cx += px[b + k]; cy += py[b + k] }
@@ -312,8 +346,9 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
         val over = ((fluidity - 1f) / 0.5f).coerceIn(0f, 1f)
         val tension = gRef * ((0.25f * (1f - sm) + 0.008f * sm) * (1f - 0.8f * over) + 6f * exp(-11f * fluidity))
         reachMax = MAX_REACH * (1f + over)
-        // wygładzenie w poprzek też działa jak napięcie – powyżej 100% znika (zygzaki gasi lepkość obrysu)
-        smoothN = SMOOTH_N * (1f - over)
+        // wygładzenie w poprzek też działa jak napięcie – powyżej 100% słabnie, ale tylko do 3/4: bez niego obrys
+        // kałuży sam się zaplątywał (70–110 rozplątań/s, kropla na styku „podskakiwała”), przy 3/4 – ~0.3/s
+        smoothN = SMOOTH_N * (1f - 0.25f * over)
         val viscMul = 0.25f * Math.pow(16.0, consistency.coerceIn(0f, 1f).toDouble()).toFloat()
         val visc = 7f * viscMul
         outlineVisc = VEL_SMOOTH_RATE * viscMul
@@ -360,10 +395,17 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
                 val sp = sqrt(mvx * mvx + mvy * mvy)
                 val ts = w.terminalSpeed
                 val drag = if (ts > 0f && !w.grabbed[i]) 1f / (1f + gRef / (ts * ts) * sp * h) else 1f
+                // tarcie o szybę (Coulomba, od docisku gz): na płasko leżącym telefonie kropla stoi, zamiast bez
+                // końca dryfować jak w nieważkości (pulpit nie zasypiał, ikony „skakały”); pionowo gz≈0 – bez zmian
+                val glass = if (w.grabbed[i]) 0f else GLASS_MU * abs(w.gz) * h
                 for (k in 0 until K) {
                     val j = b + k
                     var nvx = (mvx + (vx[j] - mvx) * keep) * drag
                     var nvy = (mvy + (vy[j] - mvy) * keep) * drag
+                    if (glass > 0f) {
+                        val gs = sqrt(nvx * nvx + nvy * nvy)
+                        if (gs <= glass) { nvx = 0f; nvy = 0f } else { val f = 1f - glass / gs; nvx *= f; nvy *= f }
+                    }
                     val s = sqrt(nvx * nvx + nvy * nvy)
                     if (s > maxV) { nvx *= maxV / s; nvy *= maxV / s }
                     vx[j] = nvx; vy[j] = nvy
@@ -929,6 +971,8 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
          * a przy 0% bez zmian; zygzaków dalej brak.
          */
         private const val SMOOTH_N = 0.001f
+        /** tarcie o szybę: kropla rusza z miejsca dopiero przy pochyleniu ~3° od płaskiego (tg 3° ≈ 0.05) */
+        private const val GLASS_MU = 0.05f
         /** lepkość obrysu (1/s): zygzak wygasa w ~10 ms, spłaszczanie się kropli w ~50 ms */
         private const val VEL_SMOOTH_RATE = 50f
         /** tarcie o ściany i widżety: jak szybko gaśnie ślizg (1/s) */
