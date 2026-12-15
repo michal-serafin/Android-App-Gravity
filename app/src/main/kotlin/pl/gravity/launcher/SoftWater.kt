@@ -171,6 +171,64 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
         writeBack(i)
     }
 
+    /** obrys nie jest prostym wielokątem: obiega środek nie raz (suma skrętów ≠ 360°) albo krawędzie się krzyżują */
+    private fun tangled(i: Int): Boolean {
+        val b = i * K
+        var turn = 0f
+        for (k in 0 until K) {
+            val kp = if (k == 0) K - 1 else k - 1
+            val kn = if (k == K - 1) 0 else k + 1
+            val ax = px[b + k] - px[b + kp]; val ay = py[b + k] - py[b + kp]
+            val bx = px[b + kn] - px[b + k]; val by = py[b + kn] - py[b + k]
+            turn += kotlin.math.atan2(ax * by - ay * bx, ax * bx + ay * by)
+        }
+        if (abs(abs(turn) - 2f * PI.toFloat()) > 1f) return true
+        // krzyżujące się krawędzie (niesąsiednie)
+        for (e in 0 until K) {
+            val e1 = if (e == K - 1) 0 else e + 1
+            val ax = px[b + e]; val ay = py[b + e]; val bx = px[b + e1]; val by = py[b + e1]
+            for (f in e + 2 until K) {
+                if (e == 0 && f == K - 1) continue
+                val f1 = if (f == K - 1) 0 else f + 1
+                val cx = px[b + f]; val cy = py[b + f]; val dx = px[b + f1]; val dy = py[b + f1]
+                val d1 = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
+                val d2 = (bx - ax) * (dy - ay) - (by - ay) * (dx - ax)
+                if ((d1 > 0f) == (d2 > 0f)) continue
+                val d3 = (dx - cx) * (ay - cy) - (dy - cy) * (ax - cx)
+                val d4 = (dx - cx) * (by - cy) - (dy - cy) * (bx - cx)
+                if ((d3 > 0f) != (d4 > 0f)) return true
+            }
+        }
+        return false
+    }
+
+    private val ordA = FloatArray(K)
+    private val ordI = IntArray(K)
+    private val tmpP = FloatArray(K * 4)
+
+    /** ułóż punkty po kolei wokół środka (prosty wielokąt); pole dopełni się samo w kilku klatkach */
+    private fun untangle(i: Int) {
+        val b = i * K
+        var cx = 0f; var cy = 0f
+        for (k in 0 until K) { cx += px[b + k]; cy += py[b + k] }
+        cx /= K; cy /= K
+        for (k in 0 until K) { ordI[k] = k; ordA[k] = kotlin.math.atan2(py[b + k] - cy, px[b + k] - cx) }
+        for (a in 1 until K) {
+            val ki = ordI[a]; val ka = ordA[a]
+            var j = a - 1
+            while (j >= 0 && ordA[j] > ka) { ordA[j + 1] = ordA[j]; ordI[j + 1] = ordI[j]; j-- }
+            ordA[j + 1] = ka; ordI[j + 1] = ki
+        }
+        for (k in 0 until K) {
+            val s = b + ordI[k]
+            tmpP[k * 4] = px[s]; tmpP[k * 4 + 1] = py[s]; tmpP[k * 4 + 2] = vx[s]; tmpP[k * 4 + 3] = vy[s]
+        }
+        for (k in 0 until K) {
+            px[b + k] = tmpP[k * 4]; py[b + k] = tmpP[k * 4 + 1]; vx[b + k] = tmpP[k * 4 + 2]; vy[b + k] = tmpP[k * 4 + 3]
+        }
+        if (area(b) < 0f) reverse(b)
+    }
+
     /** odwróć kolejność punktów (orientacja obrysu) */
     private fun reverse(b: Int) {
         var lo = 1; var hi = K - 1
@@ -362,7 +420,11 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
         boxVelocities(dt)
         for (i in 0 until n) if (soft(i)) {
             // zabezpieczenie: zapadnięta albo zepsuta kropla wraca jako świeża (zamiast utknąć niewidoczna)
-            if (!healthy(i)) initBody(i) else writeBack(i)
+            if (!healthy(i)) { initBody(i); continue }
+            // zawinięta (obrys obiega środek dwa razy albo przecina sam siebie): pole ze znakiem wyglądało na
+            // pełne, a widać było jedną pętlę – kroplę o połowie wielkości. Punkty po kolei wokół środka.
+            if (tangled(i)) untangle(i)
+            writeBack(i)
         }
         var grab = false
         for (i in 0 until n) if (soft(i) && w.grabbed[i]) grab = true
@@ -546,7 +608,9 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
             if (bx1[i] < ox - ext || bx0[i] > ox + ext || by1[i] < oy - ext || by0[i] > oy + ext) continue
             val c = cos(w.ang[o]); val s = sin(w.ang[o])
             val held = w.grabbed[o]
-            val wb = if (held) 0f else w.invM[o]
+            // trzymany palcem widżet też ustępuje wodzie (dawniej nieskończona masa: wciśnięty w dół – poza
+            // ekran, bo trzymany nie ma ścian – zgniatał krople o podłogę i zostawały pod nim małe i płaskie)
+            val wb = w.invM[o]
             val wi = if (held || !w.rotation) 0f else w.invI[o]
             for (k in 0 until K) {
                 val j = b + k
@@ -573,9 +637,11 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
                 val ny = lnx * s + lny * c
                 val rn = dx * ny - dy * nx
                 val wB = wb + wi * rn * rn
-                val sc = pen / (wp + wB)
+                // punkt oparty o ścianę nie ma dokąd ustąpić – całą poprawkę bierze widżet (woda nieściśliwa)
+                val wpj = if (touch[j] && cref[j] == -1 && wB > 0f) 0f else wp
+                val sc = pen / (wpj + wB)
                 val vIn = -(vx[j] * nx + vy[j] * ny)
-                px[j] += nx * wp * sc; py[j] += ny * wp * sc
+                px[j] += nx * wpj * sc; py[j] += ny * wpj * sc
                 contact(j, nx, ny, vIn, o)
                 if (wB > 0f) {
                     val mx = -nx * wb * sc; val my = -ny * wb * sc
@@ -631,9 +697,11 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
             val u0 = 1f - bt; val u1 = bt
             val rn = rx * ny - ry * nx
             val wB = wb + wi * rn * rn
-            val sc = pen / (wp * (u0 * u0 + u1 * u1) + wB)
-            px[b + be] += nx * wp * u0 * sc; py[b + be] += ny * wp * u0 * sc
-            px[b + e1] += nx * wp * u1 * sc; py[b + e1] += ny * wp * u1 * sc
+            val wall = (touch[b + be] && cref[b + be] == -1) || (touch[b + e1] && cref[b + e1] == -1)
+            val wpe = if (wall && wB > 0f) 0f else wp
+            val sc = pen / (wpe * (u0 * u0 + u1 * u1) + wB)
+            px[b + be] += nx * wpe * u0 * sc; py[b + be] += ny * wpe * u0 * sc
+            px[b + e1] += nx * wpe * u1 * sc; py[b + e1] += ny * wpe * u1 * sc
             pressed[b + be] = true; pressed[b + e1] = true
             touch[b + be] = true; cnx[b + be] = nx; cny[b + be] = ny; cref[b + be] = o
             touch[b + e1] = true; cnx[b + e1] = nx; cny[b + e1] = ny; cref[b + e1] = o
@@ -749,17 +817,19 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
     }
 
     /**
-     * Obrys dla rysowania: promień w [K] stałych kierunkach od środka (jak w [Slime]), w promieniach ikony.
+     * Obrys dla rysowania: promień w [Slime.KH] stałych kierunkach od środka (gęsto – płaski placek nie traci
+     * końców), w promieniach ikony.
      * Promień = najdalsze przecięcie z obrysem w tym kierunku.
      */
     fun radial(i: Int, out: FloatArray, off: Int): Float {
-        if (i >= n || i >= w.n || !soft(i)) { for (k in 0 until K) out[off + k] = 1f; return 1f }
+        val cnt = Slime.KH
+        if (i >= n || i >= w.n || !soft(i)) { for (k in 0 until cnt) out[off + k] = 1f; return 1f }
         val b = i * K
         val cx = w.x[i]; val cy = w.y[i]
         val r = w.r[i].coerceAtLeast(1f)
         var mx = 0f
-        for (k in 0 until K) {
-            val dx = COS[k]; val dy = SIN[k]
+        for (k in 0 until cnt) {
+            val dx = Slime.COSH[k]; val dy = Slime.SINH[k]
             var tBest = -1f
             var e0 = K - 1
             for (e in 0 until K) {

@@ -92,10 +92,19 @@ class Slime(private val world: PhysicsWorld, private val density: Float) {
     var frozenUy = 1f
         private set
 
+    /**
+     * Woda bez rdzenia: obrys w [KH] kierunkach, liczony wprost z punktów fizyki. 20 kierunków (co 18°) gubiło
+     * ostre końce płaskich placków – narysowana kropla pod widżetem miała połowę swojego pola („malała”).
+     * null = zwykły tryb (sprężyny [m]).
+     */
+    var mHi: FloatArray? = null
+        private set
+
     fun frozenCopy(): Slime {
         val c = Slime(world, density)
         c.n = n
         c.m = m.copyOf()
+        c.mHi = mHi?.copyOf()
         c.maxM = maxM.copyOf()
         c.deformed = deformed.copyOf()
         c.frozenUx = world.gux
@@ -108,6 +117,7 @@ class Slime(private val world: PhysicsWorld, private val density: Float) {
         val c = world.n
         if (c == n) return
         n = c
+        mHi = null
         m = FloatArray(c * K) { 1f }
         mv = FloatArray(c * K)
         tgt = FloatArray(c * K) { 1f }
@@ -321,8 +331,12 @@ class Slime(private val world: PhysicsWorld, private val density: Float) {
         }
         val sw = soft
         if (water && sw != null && sw.enabled) {
+            var hi = mHi
+            if (hi == null || hi.size != n * KH) { hi = FloatArray(n * KH) { 1f }; mHi = hi }
             for (i in 0 until min(n, w.n)) {
-                val mx = sw.radial(i, m, i * K)
+                val mx = sw.radial(i, hi, i * KH)
+                // zgrubny obrys (co [SUB_H]-ty kierunek) dla tego, co dalej czyta [m]
+                for (k in 0 until K) m[i * K + k] = hi[i * KH + k * SUB_H]
                 maxM[i] = mx
                 deformed[i] = true
                 for (k in 0 until K) mv[i * K + k] = 0f
@@ -331,6 +345,7 @@ class Slime(private val world: PhysicsWorld, private val density: Float) {
             fresh = false
             return
         }
+        mHi = null
         val g = hypot(w.gx, w.gy)
         val strong = g > 1f
         val gRef = 9.81f * w.pxPerMeter
@@ -498,6 +513,16 @@ class Slime(private val world: PhysicsWorld, private val density: Float) {
     /** mnożnik promienia w kierunku kąta [phi] (osie ekranu), liniowo między sprężynami */
     fun multAt(i: Int, phi: Float): Float {
         if (i >= n) return 1f
+        val hi = mHi
+        if (hi != null && hi.size == n * KH) {
+            var u = phi / STEP_H
+            u -= kotlin.math.floor(u / KH) * KH
+            val k1 = u.toInt() % KH
+            val k2 = (k1 + 1) % KH
+            val f = u - u.toInt()
+            val b = i * KH
+            return hi[b + k1] + (hi[b + k2] - hi[b + k1]) * f
+        }
         var u = phi / STEP
         u -= kotlin.math.floor(u / K) * K
         val k1 = u.toInt() % K
@@ -528,6 +553,17 @@ class Slime(private val world: PhysicsWorld, private val density: Float) {
     fun outline(i: Int, cx: Float, cy: Float, r: Float, out: Path) {
         out.rewind()
         if (i >= n) { out.addCircle(cx, cy, r, Path.Direction.CW); return }
+        val hi = mHi
+        if (hi != null && hi.size == n * KH) {
+            val bh = i * KH
+            for (k in 0 until KH) {
+                val x = cx + COSH[k] * r * hi[bh + k]
+                val y = cy + SINH[k] * r * hi[bh + k]
+                if (k == 0) out.moveTo(x, y) else out.lineTo(x, y)
+            }
+            out.close()
+            return
+        }
         val b = i * K
         val px = tmpX; val py = tmpY
         for (k in 0 until K) {
@@ -596,6 +632,12 @@ class Slime(private val world: PhysicsWorld, private val density: Float) {
     companion object {
         private const val GRID_F = 26
         const val K = 20
+        /** gęsty obrys wody: [SUB_H] kierunków na jeden z [K] */
+        const val SUB_H = 5
+        const val KH = K * SUB_H
+        private val STEP_H = (2 * PI / KH).toFloat()
+        val COSH = FloatArray(KH) { cos(it * STEP_H) }
+        val SINH = FloatArray(KH) { sin(it * STEP_H) }
         private const val W_OLD = 1.6f / 0.6f
         private const val W_FULL = W_OLD * 2f
         private const val GRID = 12
