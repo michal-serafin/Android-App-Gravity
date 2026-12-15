@@ -90,6 +90,7 @@ class Simulation(ctx: Context, private val sensors: SensorHub, private val name:
     fun wake() {
         if (!live || running || world.n == 0) return
         running = true
+        runFor = 0f
         lastFrameNs = 0L
         resetSleepCheck()
         sensors.refresh()
@@ -144,8 +145,13 @@ class Simulation(ctx: Context, private val sensors: SensorHub, private val name:
         listener?.onBeforeStep(dt)
         feedInputs()
         world.impactMin = 320f * density
-        world.step(dt)
-        soft.step(dt)
+        // przy 60 Hz (spokojne dojeżdżanie) dwa kroki po pół klatki: fizyka taka sama jak przy 120 Hz,
+        // oszczędza się tylko ekran i rysowanie – dłuższy krok zmieniał zachowanie kropli
+        val steps = if (dt > 1f / 90f) 2 else 1
+        repeat(steps) {
+            world.step(dt / steps)
+            soft.step(dt / steps)
+        }
         if (world.impactMax > 0f) {
             // 0 przy progu, 1 przy mocnym rzucie
             Haptics.impact(appCtx, ((world.impactMax - world.impactMin) / (2200f * density)).coerceIn(0f, 1f))
@@ -191,6 +197,9 @@ class Simulation(ctx: Context, private val sensors: SensorHub, private val name:
         w.maxSpeed = 9000f * density
     }
 
+    /** jak długo pętla działa bez przerwy (diagnostyka „nie zasypia”) */
+    private var runFor = 0f
+
     fun resetSleepCheck() {
         checkTimer = 0f
         checkX = world.x.copyOf(world.n)
@@ -205,6 +214,10 @@ class Simulation(ctx: Context, private val sensors: SensorHub, private val name:
             break
         }
         if (grabbed || squish.busy || listener?.isSimBusy() == true) {
+            val before = runFor
+            runFor += dt
+            if (runFor > 8f && (runFor % 2f) < (before % 2f) && !grabbed)
+                android.util.Log.d("GravitySim", "$name nie śpi %.0fs: squish.busy=%b listener.busy=%b".format(runFor, squish.busy, listener?.isSimBusy() == true))
             checkTimer = 0f
             calmWindows = 0
             return false
@@ -225,6 +238,9 @@ class Simulation(ctx: Context, private val sensors: SensorHub, private val name:
         }
         resetSleepCheck()
         val calm = len(sensors.linear) < 0.8f && len(sensors.omega) < 0.4f
+        runFor += 0.4f
+        if (runFor > 8f) android.util.Log.d("GravitySim", "$name nie śpi %.0fs: maxD=%.1fdp maxAv=%.2f calm=%b lin=%.2f omg=%.2f soft.busy=%b slime.busy=%b g=(%.0f,%.0f,%.0f) 60Hz=%b"
+            .format(runFor, maxD / density, maxAv, calm, len(sensors.linear), len(sensors.omega), soft.busy, slime.busy, w.gx, w.gy, w.gz, this.calm))
         val still = maxD < 2f * density
         // woda bez rdzenia potrafi bardzo powoli pełznąć (kałuże dopasowują się do siebie) – taki ruch też usypia,
         // tylko po dłuższej chwili (inaczej pulpit nie zasypiał wcale)
