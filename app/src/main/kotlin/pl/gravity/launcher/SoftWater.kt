@@ -414,8 +414,11 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
                     touch[j] = false
                 }
             }
-            if (dropHit.size < n) { dropHit = BooleanArray(n); hitLeft = IntArray(n) }
+            if (dropHit.size < n) { dropHit = BooleanArray(n); hitLeft = IntArray(n); preV = FloatArray(2 * n); bodyV = FloatArray(2 * n) }
+            if (pairN != n) { pairN = n; pnx = FloatArray(n * n); pny = FloatArray(n * n); pairs = IntArray(n * n) }
             java.util.Arrays.fill(dropHit, false)
+            for (p in 0 until pairCnt) { pnx[pairs[p]] = 0f; pny[pairs[p]] = 0f }
+            pairCnt = 0
             // --- więzy
             repeat(ITERS) {
                 // w trakcie: rozpychają się wszystkie punkty (dociśnięte słabiej) – ciśnienie przechodzi przez stos
@@ -452,6 +455,7 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
                     if (touch[b + k] && o >= 0 && o < n && !w.isBox(o)) dropTouch = true
                 }
                 pmx /= K; pmy /= K
+                preV[2 * i] = pmx; preV[2 * i + 1] = pmy
                 // pamięć styku: tuż po rozdzieleniu ściśnięta kropla jeszcze odzyskuje kształt i to też ją odpychało
                 if (dropTouch) hitLeft[i] = HIT_MEMORY else if (hitLeft[i] > 0) { hitLeft[i]--; dropTouch = true }
                 for (k in 0 until K) {
@@ -536,6 +540,7 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
                     if (cx != 0f || cy != 0f) for (k in 0 until K) { vx[b + k] += cx; vy[b + k] += cy }
                 }
             }
+            dropBodies()
             // lepkość obrysu: prędkość punktu dąży do średniej sąsiadów – wygasza drgania i zygzaki obrysu, ale
             // (w przeciwieństwie do wygładzania położeń) nie ciągnie kropli do kuli, więc nie psuje suwaka płynności.
             // Bez niej, przy słabym wygładzaniu, obrysy stale drżały i na prawie płasko leżącym telefonie
@@ -892,6 +897,7 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
         dropHit[i] = true; dropHit[j] = true
         val wi = w.invM[i]; val wj = w.invM[j]
         val s = (minD - d) / (wi + wj).coerceAtLeast(1e-4f) * 0.5f
+        addPush(i, j, -dx * s * wi, -dy * s * wi); addPush(j, i, dx * s * wj, dy * s * wj)
         for (k in 0 until K) {
             px[bi + k] -= dx * s * wi; py[bi + k] -= dy * s * wi
             px[bj + k] += dx * s * wj; py[bj + k] += dy * s * wj
@@ -902,6 +908,65 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
     /** kropla w tym podkroku rozpychana od innej kropli (także całą – [separateCores], który nie ustawia [touch]) */
     private var dropHit = BooleanArray(0)
     private var hitLeft = IntArray(0)
+    /** średnia prędkość kropli przed więzami / po nich (do zderzeń całych kropel) */
+    private var preV = FloatArray(0); private var bodyV = FloatArray(0)
+    /** pary stykających się kropli (a < o): suma przesunięć „a” od „o” w tym podkroku = kierunek styku */
+    private var pnx = FloatArray(0); private var pny = FloatArray(0)
+    private var pairs = IntArray(0); private var pairCnt = 0; private var pairN = 0
+
+    /** zapisz styk kropli: [a] została przesunięta o (mx, my) (średnio) przez [o] */
+    private fun addPush(a: Int, o: Int, mx: Float, my: Float) {
+        val key = if (a < o) a * pairN + o else o * pairN + a
+        val sg = if (a < o) 1f else -1f
+        if (pnx[key] == 0f && pny[key] == 0f && pairCnt < pairs.size) pairs[pairCnt++] = key
+        pnx[key] += sg * mx; pny[key] += sg * my
+        if (pnx[key] == 0f && pny[key] == 0f) pnx[key] = 1e-9f
+    }
+
+    /**
+     * Zderzenia całych kropel: styk dwóch kropel może zatrzymać ich dosuwanie, ale nie może dodać odsuwania – wzdłuż
+     * kierunku styku oddalają się najwyżej tak szybko, jak przed więzami. Wypychanie nachodzących obrysów zmienia
+     * dalej kształt i położenie, ale nie rozpędza kropel od siebie (spadająca kropla nie odbija się od leżącej,
+     * stos nie „gotuje się”). Kilka przejść – stos kropel.
+     */
+    private fun dropBodies() {
+        if (pairCnt == 0) return
+        for (i in 0 until n) {
+            if (!soft(i)) continue
+            val b = i * K
+            var sx = 0f; var sy = 0f
+            for (k in 0 until K) { sx += vx[b + k]; sy += vy[b + k] }
+            bodyV[2 * i] = sx / K; bodyV[2 * i + 1] = sy / K
+        }
+        repeat(4) {
+            for (p in 0 until pairCnt) {
+                val key = pairs[p]
+                val a = key / pairN; val o = key % pairN
+                var nx = pnx[key]; var ny = pny[key]
+                val l = sqrt(nx * nx + ny * ny)
+                if (l < 1e-6f) continue
+                nx /= l; ny /= l
+                val wa = if (w.grabbed[a]) 0f else w.invM[a]
+                val wo = if (w.grabbed[o]) 0f else w.invM[o]
+                val ws = wa + wo
+                if (ws <= 0f) continue
+                val vn = (bodyV[2 * a] - bodyV[2 * o]) * nx + (bodyV[2 * a + 1] - bodyV[2 * o + 1]) * ny
+                val vn0 = (preV[2 * a] - preV[2 * o]) * nx + (preV[2 * a + 1] - preV[2 * o + 1]) * ny
+                val ex = vn - max(vn0, 0f)
+                if (ex <= 0f) continue
+                bodyV[2 * a] -= ex * nx * wa / ws; bodyV[2 * a + 1] -= ex * ny * wa / ws
+                bodyV[2 * o] += ex * nx * wo / ws; bodyV[2 * o + 1] += ex * ny * wo / ws
+            }
+        }
+        for (i in 0 until n) {
+            if (!soft(i)) continue
+            val b = i * K
+            var sx = 0f; var sy = 0f
+            for (k in 0 until K) { sx += vx[b + k]; sy += vy[b + k] }
+            val cx = bodyV[2 * i] - sx / K; val cy = bodyV[2 * i + 1] - sy / K
+            if (cx != 0f || cy != 0f) for (k in 0 until K) { vx[b + k] += cx; vy[b + k] += cy }
+        }
+    }
 
     private fun pointsInto(a: Int, o: Int) {
         val ba = a * K; val bo = o * K
@@ -947,6 +1012,7 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
             val u0 = 1f - bt; val u1 = bt
             val s = 1f / (wa + wo * (u0 * u0 + u1 * u1))
             px[j] += dx * wa * s; py[j] += dy * wa * s
+            addPush(a, o, dx * wa * s / K, dy * wa * s / K); addPush(o, a, -dx * wo * s / K, -dy * wo * s / K)
             px[bo + be] -= dx * wo * u0 * s; py[bo + be] -= dy * wo * u0 * s
             px[bo + e1] -= dx * wo * u1 * s; py[bo + e1] -= dy * wo * u1 * s
             pressed[j] = true; pressed[bo + be] = true; pressed[bo + e1] = true
