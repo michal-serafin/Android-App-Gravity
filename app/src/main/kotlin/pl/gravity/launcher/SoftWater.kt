@@ -414,6 +414,8 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
                     touch[j] = false
                 }
             }
+            if (dropHit.size < n) { dropHit = BooleanArray(n); hitLeft = IntArray(n) }
+            java.util.Arrays.fill(dropHit, false)
             // --- więzy
             repeat(ITERS) {
                 // w trakcie: rozpychają się wszystkie punkty (dociśnięte słabiej) – ciśnienie przechodzi przez stos
@@ -439,9 +441,19 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
             }
             val frWall = 1f / (1f + FRICTION_RATE * h)
             val frDrop = 1f / (1f + DROP_FRICTION_RATE * h)
+            val gain = gRef * h * SPLASH_G
             for (i in 0 until n) {
                 if (!soft(i)) continue
                 val b = i * K
+                var pmx = 0f; var pmy = 0f; var dropTouch = dropHit[i]
+                for (k in 0 until K) {
+                    pmx += vx[b + k]; pmy += vy[b + k]
+                    val o = cref[b + k]
+                    if (touch[b + k] && o >= 0 && o < n && !w.isBox(o)) dropTouch = true
+                }
+                pmx /= K; pmy /= K
+                // pamięć styku: tuż po rozdzieleniu ściśnięta kropla jeszcze odzyskuje kształt i to też ją odpychało
+                if (dropTouch) hitLeft[i] = HIT_MEMORY else if (hitLeft[i] > 0) { hitLeft[i]--; dropTouch = true }
                 for (k in 0 until K) {
                     val j = b + k
                     // prędkość przed więzami (z sił) – więzy mogą ją wyhamować albo skręcić, ale nie przyspieszyć
@@ -490,6 +502,38 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
                     val s2 = nvx * nvx + nvy * nvy
                     if (s2 > lim * lim) { val k = lim / sqrt(s2); nvx *= k; nvy *= k }
                     vx[j] = nvx; vy[j] = nvy
+                }
+                // zderzenie z inną kroplą odbiera kropli prędkość, ale prawie jej nie dodaje: rozpychanie nachodzących
+                // na siebie kropli (podkrok po podkroku) robiło z 700 dp/s w dół 250 w bok i 250 w górę – kropla
+                // spadająca na inną była odrzucana, obie rozjeżdżały się na boki. Przyrost najwyżej ~[SPLASH_G] g
+                // (stos dalej podtrzymuje kroplę, rzucona dalej pcha sąsiada), skręt w bok najwyżej [SPLASH] prędkości
+                if (dropTouch && !w.grabbed[i]) {
+                    var qmx = 0f; var qmy = 0f
+                    for (k in 0 until K) { qmx += vx[b + k]; qmy += vy[b + k] }
+                    qmx /= K; qmy /= K
+                    val ps = sqrt(pmx * pmx + pmy * pmy)
+                    var tx: Float; var ty: Float
+                    if (ps > 1f) {
+                        val ux = pmx / ps; val uy = pmy / ps
+                        val along = (qmx * ux + qmy * uy).coerceIn(-gain, ps + gain)
+                        var ex = qmx - (qmx * ux + qmy * uy) * ux; var ey = qmy - (qmx * ux + qmy * uy) * uy
+                        val el = sqrt(ex * ex + ey * ey); val emax = SPLASH * ps + gain
+                        if (el > emax) { ex *= emax / el; ey *= emax / el }
+                        tx = along * ux + ex; ty = along * uy + ey
+                    } else {
+                        tx = qmx; ty = qmy
+                        val ql = sqrt(tx * tx + ty * ty)
+                        if (ql > gain) { tx *= gain / ql; ty *= gain / ql }
+                    }
+                    // i nie podrzuca: pod górę (przeciw grawitacji w płaszczyźnie ekranu) najwyżej [MAX_REBOUND] –
+                    // małe skręty w kolejnych podkrokach składały się w lot pod górę
+                    val gl = sqrt(ax * ax + ay * ay)
+                    if (gl > 0.2f * gRef) {
+                        val up = -(tx * ax + ty * ay) / gl
+                        if (up > rebound) { val e = (up - rebound) / gl; tx += e * ax; ty += e * ay }
+                    }
+                    val cx = tx - qmx; val cy = ty - qmy
+                    if (cx != 0f || cy != 0f) for (k in 0 until K) { vx[b + k] += cx; vy[b + k] += cy }
                 }
             }
             // lepkość obrysu: prędkość punktu dąży do średniej sąsiadów – wygasza drgania i zygzaki obrysu, ale
@@ -845,6 +889,7 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
         }
         val minD = CORE_SEP * (ei + ej)
         if (d >= minD) return
+        dropHit[i] = true; dropHit[j] = true
         val wi = w.invM[i]; val wj = w.invM[j]
         val s = (minD - d) / (wi + wj).coerceAtLeast(1e-4f) * 0.5f
         for (k in 0 until K) {
@@ -854,6 +899,9 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
     }
 
     private val skin = 0.8f * density
+    /** kropla w tym podkroku rozpychana od innej kropli (także całą – [separateCores], który nie ustawia [touch]) */
+    private var dropHit = BooleanArray(0)
+    private var hitLeft = IntArray(0)
 
     private fun pointsInto(a: Int, o: Int) {
         val ba = a * K; val bo = o * K
@@ -980,6 +1028,12 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
         /** tarcie kropla–kropla (1/s) – łagodne: stos płynie przy przechyle, ale nie pełznie bez końca */
         private const val DROP_FRICTION_RATE = 1.5f
         private const val SLEEP_V = 14f
+        /** o ile (× g) zderzenie z inną kroplą może najwyżej przyspieszyć kroplę */
+        private const val SPLASH_G = 1.2f
+        /** jaka część prędkości może przy zderzeniu kropli skręcić w bok (rozbryzg) */
+        private const val SPLASH = 0.3f
+        /** przez ile podkroków po styku z kroplą obowiązuje to ograniczenie (~25 ms) */
+        private const val HIT_MEMORY = 9
         private val COS = FloatArray(K) { cos(it * 2f * PI.toFloat() / K) }
         private val SIN = FloatArray(K) { sin(it * 2f * PI.toFloat() / K) }
     }
