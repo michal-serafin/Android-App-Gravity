@@ -884,7 +884,12 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
         /** najdalej od środka, dokąd sięga kropla (promienie ikony) */
         private const val MAX_REACH = 2.8f
         private const val SMOOTH_T = 0.05f
-        private const val SMOOTH_N = 0.004f
+        /**
+         * 0.004 (15× na klatkę) działało jak drugie, stałe napięcie powierzchniowe: powyżej ~30% suwak płynności
+         * nic już nie zmieniał (pomiar: szerokość kropli 1.87→1.95 średnicy dla 30→100%). Przy 0.001: 2.03→2.78,
+         * a przy 0% bez zmian; zygzaków dalej brak.
+         */
+        private const val SMOOTH_N = 0.001f
         /** tarcie o ściany i widżety: jak szybko gaśnie ślizg (1/s) */
         private const val FRICTION_RATE = 2.5f
         /** tarcie kropla–kropla (1/s) – łagodne: stos płynie przy przechyle, ale nie pełznie bez końca */
