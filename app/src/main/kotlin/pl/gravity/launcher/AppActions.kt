@@ -105,6 +105,20 @@ object AppActions {
         }
     }
 
+    /**
+     * Systemowy wybór domyślnego ekranu głównego (lista wszystkich launcherów) – wygodne przełączanie między
+     * Gravity a innym launcherem w obie strony, zamiast pytania „ustawić Gravity jako domyślny?”.
+     */
+    fun chooseHome(activity: Activity) {
+        val tries = mutableListOf(Intent(android.provider.Settings.ACTION_HOME_SETTINGS))
+        if (android.os.Build.VERSION.SDK_INT >= 24) tries += Intent(android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)
+        tries += Intent(android.provider.Settings.ACTION_SETTINGS)
+        for (i in tries) {
+            try { activity.startActivity(i); return } catch (_: Throwable) {}
+        }
+        Toast.makeText(activity, activity.tr("Can't open the launcher choice", "Nie da się otworzyć wyboru launchera"), Toast.LENGTH_SHORT).show()
+    }
+
     fun changeWallpaper(activity: Activity) {
         try {
             activity.startActivity(Intent.createChooser(Intent(Intent.ACTION_SET_WALLPAPER), activity.tr("Wallpaper", "Tapeta")))

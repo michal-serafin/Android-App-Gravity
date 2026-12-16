@@ -1,7 +1,6 @@
 package pl.gravity.launcher
 
 import android.app.Activity
-import android.app.role.RoleManager
 import android.content.Intent
 import android.graphics.Typeface
 import android.os.Build
@@ -58,7 +57,7 @@ class GuideActivity : Activity() {
                 tr("Set Gravity as the default home screen – the only required step. No other permissions are needed.",
                     "Ustaw Gravity jako domyślny ekran główny – to jedyny wymagany krok. Inne uprawnienia nie są potrzebne."),
         )
-        if (!home) button(tr("Set as default home screen", "Ustaw jako domyślny ekran główny")) { requestHome() }
+        if (!home) button(tr("Choose Gravity as default launcher", "Wybierz Gravity jako domyślny launcher")) { requestHome() }
 
         header(tr("Home screen", "Pulpit"))
         text(tr(
@@ -115,29 +114,7 @@ class GuideActivity : Activity() {
         return packageManager.resolveActivity(i, 0)?.activityInfo?.packageName == packageName
     }
 
-    private fun requestHome() {
-        if (Build.VERSION.SDK_INT >= 29) runCatching {
-            val rm = getSystemService(RoleManager::class.java)
-            if (rm != null && rm.isRoleAvailable(RoleManager.ROLE_HOME)) {
-                @Suppress("DEPRECATION")
-                startActivityForResult(rm.createRequestRoleIntent(RoleManager.ROLE_HOME), REQ_HOME)
-                return
-            }
-        }
-        openHomeSettings()
-    }
-
-    private fun openHomeSettings() {
-        runCatching { startActivity(Intent(Settings.ACTION_HOME_SETTINGS)) }
-            .onFailure { runCatching { startActivity(Intent(Settings.ACTION_SETTINGS)) } }
-    }
-
-    @Deprecated("Activity result API")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        @Suppress("DEPRECATION")
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == REQ_HOME && resultCode != RESULT_OK && !isDefaultHome()) openHomeSettings()
-    }
+    private fun requestHome() = AppActions.chooseHome(this)
 
     private fun title(t: String) = outer.addView(Glass.title(TextView(this)).apply {
         text = t
@@ -170,9 +147,6 @@ class GuideActivity : Activity() {
         })
     }
 
-    companion object {
-        private const val REQ_HOME = 8
-    }
 
     override fun onDestroy() {
         OwnScreens.closed(this)

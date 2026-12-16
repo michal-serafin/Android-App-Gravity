@@ -1,7 +1,6 @@
 package pl.gravity.launcher
 
 import android.app.Activity
-import android.app.role.RoleManager
 import android.content.Intent
 import android.graphics.Typeface
 import android.os.Bundle
@@ -180,7 +179,7 @@ class SettingsActivity : Activity() {
         }
 
         header(tr("System", "System"))
-        button(tr("Set as default home screen", "Ustaw jako domyślny ekran główny")) { requestHome() }
+        button(tr("Choose default launcher", "Wybierz domyślny launcher")) { requestHome() }
         button(tr("Change wallpaper", "Zmień tapetę")) { AppActions.changeWallpaper(this) }
         hint(tr(
             "Battery: sensors and physics run only while gravity mode or the drawer is visible. " +
@@ -226,7 +225,7 @@ class SettingsActivity : Activity() {
                 if (done || action == null) hint((if (done) "✓  " else "•  ") + label)
                 else button((if (done) "✓  " else "→  ") + label, action)
             }
-            step(home, tr("Set Gravity as the default home screen", "Ustaw Gravity jako domyślny ekran główny")) { requestHome() }
+            step(home, tr("Choose Gravity as the default launcher", "Wybierz Gravity jako domyślny launcher")) { requestHome() }
             if (!offerGestures) return
             hint(tr(
                 "Optional: gestures instead of the 3 buttons. This phone (Xiaomi/POCO/Redmi) shows only 3 buttons with any launcher " +
@@ -400,41 +399,7 @@ class SettingsActivity : Activity() {
         })
     }
 
-    private fun requestHome() {
-        if (android.os.Build.VERSION.SDK_INT >= 29) try {
-            val rm = getSystemService(RoleManager::class.java)
-            if (rm != null && rm.isRoleAvailable(RoleManager.ROLE_HOME) && !rm.isRoleHeld(RoleManager.ROLE_HOME)) {
-                @Suppress("DEPRECATION")
-                startActivityForResult(rm.createRequestRoleIntent(RoleManager.ROLE_HOME), REQ_HOME)
-                return
-            }
-            if (rm != null && rm.isRoleHeld(RoleManager.ROLE_HOME)) {
-                Toast.makeText(this, tr("Gravity Launcher is already the default home screen", "Gravity Launcher już jest domyślnym ekranem głównym"), Toast.LENGTH_SHORT).show()
-                return
-            }
-        } catch (_: Throwable) {
-        }
-        openHomeSettings()
-    }
-
-    private fun openHomeSettings() {
-        try {
-            startActivity(Intent(Settings.ACTION_HOME_SETTINGS))
-        } catch (_: Throwable) {
-            startActivity(Intent(Settings.ACTION_SETTINGS))
-        }
-    }
-
-    @Deprecated("Deprecated in Java")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        @Suppress("DEPRECATION")
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == REQ_HOME && resultCode != RESULT_OK) openHomeSettings()
-    }
-
-    companion object {
-        private const val REQ_HOME = 7
-    }
+    private fun requestHome() = AppActions.chooseHome(this)
 
     override fun onDestroy() {
         OwnScreens.closed(this)
