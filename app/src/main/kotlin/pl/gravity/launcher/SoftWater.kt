@@ -6,6 +6,7 @@ import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -64,6 +65,11 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
     private var bx1 = FloatArray(0); private var by1 = FloatArray(0)
     /** punkt dotyka ściany/widżetu w tym podkroku: normalna (do tarcia) */
     private var cnx = FloatArray(0); private var cny = FloatArray(0)
+    /** sztywność obrysu: pełna przy styku z inną kroplą, mała dla kropli leżącej osobno (pełne rozlanie) */
+    private var bend = FloatArray(0)
+    /** energia kropli przed podkrokiem i bilans grup stykających się kropli ([balanceEnergy]) */
+    private var e0 = FloatArray(0); private var gain = FloatArray(0); private var kin = FloatArray(0)
+    private var group = IntArray(0); private var driven = BooleanArray(0)
     /** środki kropli z bieżącej iteracji (strona wypychania z przeszkód) */
     private var ccx = FloatArray(0); private var ccy = FloatArray(0)
     private var touch = BooleanArray(0)
@@ -104,6 +110,8 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
         lastVx = FloatArray(c); lastVy = FloatArray(c)
         bx0 = FloatArray(c); by0 = FloatArray(c); bx1 = FloatArray(c); by1 = FloatArray(c)
         ccx = FloatArray(c); ccy = FloatArray(c)
+        bend = FloatArray(c) { BEND_TOUCH }
+        e0 = FloatArray(c); gain = FloatArray(c); kin = FloatArray(c); group = IntArray(c); driven = BooleanArray(c)
         boxDx = FloatArray(c); boxDy = FloatArray(c); boxDa = FloatArray(c)
         val pd = pending
         pending = null
@@ -333,10 +341,11 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
         if (!enabled || w.n == 0 || dt <= 0f) return
         ensure()
         for (i in 0 until n) if (soft(i)) syncFromWorld(i)
-        val sub = SUB
+        val gRef = max(sqrt(w.gx * w.gx + w.gy * w.gy + w.gz * w.gz), 1f)
+        // silniejsza grawitacja mocniej ściska stos – potrzebuje krótszych podkroków, żeby leżał spokojnie
+        val sub = (SUB * sqrt(gRef / (SUB_G * density))).roundToInt().coerceIn(SUB, 2 * SUB)
         val h = dt / sub
         lastH = h
-        val gRef = max(sqrt(w.gx * w.gx + w.gy * w.gy + w.gz * w.gz), 1f)
         // napięcie: przy płynności 0 kropla prawie okrągła, przy ~12% rozlana w miękką kroplę; od połowy suwaka
         // napięcie dalej spada (dawniej stawało na 0.25 g – nawet na 100% krople trzymały kuliste kształty),
         // przy 100% kropla rozlewa się w kałużę
@@ -362,6 +371,10 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
             for (i in 0 until n) {
                 if (!soft(i)) continue
                 val b = i * K
+                e0[i] = energy(b, tension)
+                // sztywność przechodzi łagodnie (~0.2 s), żeby kształt nie przeskakiwał przy zetknięciu
+                val bt = if (hitLeft.size > i && hitLeft[i] > 0) BEND_TOUCH else BEND_ALONE
+                bend[i] += (bt - bend[i]) * min(5f * h, 1f)
                 // napięcie powierzchniowe: stała siła wzdłuż każdej krawędzi
                 for (k in 0 until K) {
                     val k1 = if (k == K - 1) 0 else k + 1
@@ -444,7 +457,7 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
             }
             val frWall = 1f / (1f + FRICTION_RATE * h)
             val frDrop = 1f / (1f + DROP_FRICTION_RATE * h)
-            val gain = gRef * h * SPLASH_G
+            val push = gRef * h * SPLASH_G
             for (i in 0 until n) {
                 if (!soft(i)) continue
                 val b = i * K
@@ -519,15 +532,15 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
                     var tx: Float; var ty: Float
                     if (ps > 1f) {
                         val ux = pmx / ps; val uy = pmy / ps
-                        val along = (qmx * ux + qmy * uy).coerceIn(-gain, ps + gain)
+                        val along = (qmx * ux + qmy * uy).coerceIn(-push, ps + push)
                         var ex = qmx - (qmx * ux + qmy * uy) * ux; var ey = qmy - (qmx * ux + qmy * uy) * uy
-                        val el = sqrt(ex * ex + ey * ey); val emax = SPLASH * ps + gain
+                        val el = sqrt(ex * ex + ey * ey); val emax = SPLASH * ps + push
                         if (el > emax) { ex *= emax / el; ey *= emax / el }
                         tx = along * ux + ex; ty = along * uy + ey
                     } else {
                         tx = qmx; ty = qmy
                         val ql = sqrt(tx * tx + ty * ty)
-                        if (ql > gain) { tx *= gain / ql; ty *= gain / ql }
+                        if (ql > push) { tx *= push / ql; ty *= push / ql }
                     }
                     // i nie podrzuca: pod górę (przeciw grawitacji w płaszczyźnie ekranu) najwyżej [MAX_REBOUND] –
                     // małe skręty w kolejnych podkrokach składały się w lot pod górę
@@ -541,6 +554,7 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
                 }
             }
             dropBodies()
+            balanceEnergy(ax, ay, tension)
             // lepkość obrysu: prędkość punktu dąży do średniej sąsiadów – wygasza drgania i zygzaki obrysu, ale
             // (w przeciwieństwie do wygładzania położeń) nie ciągnie kropli do kuli, więc nie psuje suwaka płynności.
             // Bez niej, przy słabym wygładzaniu, obrysy stale drżały i na prawie płasko leżącym telefonie
@@ -638,10 +652,12 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
         }
         if (g2 < 1e-6f) return
         val l = -c / g2
-        // jedna poprawka przesuwa punkt najwyżej o ~1/4 promienia (bez gwałtownych skoków)
+        // jedna poprawka przesuwa punkt najwyżej o 1% promienia (przejść jest kilkanaście na klatkę): duże
+        // poprawki szarpały całą kroplą, gdy pole miało odzyskać tylko kilka wolnych punktów
         var mg = 0f
         for (k in 0 until K) mg = max(mg, abs(l) * sqrt(gxs[k] * gxs[k] + gys[k] * gys[k]))
-        val cap = 0.25f * w.r[i]
+        // mocno zgniecioną (np. ikony ułożone jedna na drugiej) trzeba odbudować szybciej, zanim się zapadnie
+        val cap = (0.01f + 0.2f * max(abs(c) / area0[i] - 0.1f, 0f)) * w.r[i]
         val f = if (mg > cap) l * cap / mg else l
         for (k in 0 until K) { px[b + k] += f * gxs[k]; py[b + k] += f * gys[k] }
     }
@@ -700,6 +716,22 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
             val nx = lx - along * ttx; val ny = ly - along * tty
             gxs[k] = along * ttx * SMOOTH_T + nx * smoothN
             gys[k] = along * tty * SMOOTH_T + ny * smoothN
+        }
+        for (k in 0 until K) { px[b + k] += gxs[k]; py[b + k] += gys[k] }
+        stiffen(b, bend[i] / 64f)
+    }
+
+    /**
+     * Sztywność obrysu na zginanie: wygładzenie 6. rzędu prostuje tylko drobne zygzaki (sąsiednie punkty na zmianę
+     * w lewo i w prawo), a kształtu całej kropli prawie nie rusza. Ściśnięty, wiotki obrys zaplątywał się setki razy
+     * na sekundę, a każde rozplątanie i dopełnienie pola szarpało kroplą – to były „strzelające” ikony.
+     */
+    private fun stiffen(b: Int, c: Float) {
+        for (k in 0 until K) {
+            val a2 = b + W2[k]; val a1 = b + W1[k]; val j = b + k; val e1 = b + N1[k]; val e2 = b + N2[k]
+            val a3 = b + W3[k]; val e3 = b + N3[k]
+            gxs[k] = c * (px[a3] + px[e3] - 6f * (px[a2] + px[e2]) + 15f * (px[a1] + px[e1]) - 20f * px[j])
+            gys[k] = c * (py[a3] + py[e3] - 6f * (py[a2] + py[e2]) + 15f * (py[a1] + py[e1]) - 20f * py[j])
         }
         for (k in 0 until K) { px[b + k] += gxs[k]; py[b + k] += gys[k] }
     }
@@ -866,7 +898,7 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
             if (!soft(i)) continue
             for (j in i + 1 until n) {
                 if (!soft(j)) continue
-                if (bx1[i] < bx0[j] || bx0[i] > bx1[j] || by1[i] < by0[j] || by0[i] > by1[j]) continue
+                if (bx1[i] < bx0[j] - skin || bx0[i] > bx1[j] + skin || by1[i] < by0[j] - skin || by0[i] > by1[j] + skin) continue
                 separateCores(i, j)
                 pointsInto(i, j)
                 pointsInto(j, i)
@@ -968,6 +1000,55 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
         }
     }
 
+    /** energia kropli (na jednostkę masy punktu): ruch + napięcie powierzchniowe */
+    private fun energy(b: Int, tension: Float): Float {
+        var e = 0f; var per = 0f
+        for (k in 0 until K) {
+            val j = b + k; val j1 = b + N1[k]
+            e += vx[j] * vx[j] + vy[j] * vy[j]
+            val ex = px[j1] - px[j]; val ey = py[j1] - py[j]
+            per += sqrt(ex * ex + ey * ey)
+        }
+        return 0.5f * e + tension * per
+    }
+
+    private fun root(i: Int): Int { var r = i; while (group[r] != r) r = group[r]; return r }
+
+    /**
+     * Zasada zachowania energii: grupa stykających się kropli nie może mieć po podkroku więcej energii, niż miała
+     * plus praca grawitacji. Więzy (pole, odstępy, zderzenia) to poprawki położeń liczone po kolei i w ścisku
+     * oddawały ruch, którego nikt nie włożył – leżący stos sam się „gotował” i wyrzucał ikony. Nadmiar jest
+     * odbierany z prędkości całej grupy. Trzymane palcem (kropla albo widżet) wnoszą energię naprawdę – bez zmian.
+     */
+    private fun balanceEnergy(ax: Float, ay: Float, tension: Float) {
+        for (i in 0 until n) { group[i] = i; gain[i] = 0f; kin[i] = 0f; driven[i] = false }
+        for (p in 0 until pairCnt) { val a = root(pairs[p] / pairN); val o = root(pairs[p] % pairN); if (a != o) group[a] = o }
+        for (i in 0 until n) {
+            if (!soft(i)) continue
+            val b = i * K
+            var work = 0f; var v2 = 0f; var held = w.grabbed[i]
+            for (k in 0 until K) {
+                val j = b + k
+                work += ax * (px[j] - qx[j]) + ay * (py[j] - qy[j])
+                v2 += vx[j] * vx[j] + vy[j] * vy[j]
+                val o = cref[j]
+                if (touch[j] && o >= 0 && o < n && w.isBox(o) && w.grabbed[o]) held = true
+            }
+            val g = root(i); val m = 1f / w.invM[i].coerceAtLeast(1e-6f)
+            gain[g] += (energy(b, tension) - e0[i] - work) * m
+            kin[g] += 0.5f * v2 * m
+            if (held) driven[g] = true
+        }
+        for (i in 0 until n) {
+            if (!soft(i)) continue
+            val g = root(i)
+            if (driven[g] || gain[g] <= 0f || kin[g] <= 0f) continue
+            val s = sqrt(max(0f, 1f - gain[g] / kin[g]))
+            val b = i * K
+            for (k in 0 until K) { vx[b + k] *= s; vy[b + k] *= s }
+        }
+    }
+
     private fun pointsInto(a: Int, o: Int) {
         val ba = a * K; val bo = o * K
         val wa = w.invM[a] * K
@@ -976,7 +1057,7 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
         for (k in 0 until K) {
             val j = ba + k
             val x = px[j]; val y = py[j]
-            if (x < x0 || x > x1 || y < y0 || y > y1) continue
+            if (x < x0 - skin || x > x1 + skin || y < y0 - skin || y > y1 + skin) continue
             // w wielokącie? (promień w prawo)
             var inside = false
             var e0 = K - 1
@@ -986,7 +1067,6 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
                 if ((ay > y) != (cy > y) && x < (cx - ax) * (y - ay) / (cy - ay) + ax) inside = !inside
                 e0 = e
             }
-            if (!inside) continue
             // najbliższa krawędź
             var best = Float.MAX_VALUE
             var bt = 0f; var be = 0
@@ -994,20 +1074,28 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
             e0 = K - 1
             for (e in 0 until K) {
                 val ax = px[bo + e0]; val ay = py[bo + e0]
-                val ex = px[bo + e] - ax; val ey = py[bo + e] - ay
+                val bx = px[bo + e]; val by = py[bo + e]
+                // punkt na zewnątrz: liczą się tylko krawędzie bliższe niż margines (większość odpada tanio)
+                if (!inside && ((ax < x - skin && bx < x - skin) || (ax > x + skin && bx > x + skin) ||
+                        (ay < y - skin && by < y - skin) || (ay > y + skin && by > y + skin))) { e0 = e; continue }
+                val ex = bx - ax; val ey = by - ay
                 val l2 = ex * ex + ey * ey
                 val t = if (l2 < 1e-6f) 0f else (((x - ax) * ex + (y - ay) * ey) / l2).coerceIn(0f, 1f)
                 val cx = ax + ex * t; val cy = ay + ey * t
                 var d2 = (cx - x) * (cx - x) + (cy - y) * (cy - y)
                 // krawędź po stronie własnej kropli – inaczej głęboki punkt przechodził na wylot i krople się splatały
-                if ((cx - x) * (ccx[a] - x) + (cy - y) * (ccy[a] - y) < -0.5f * w.r[a] * sqrt(d2)) d2 += 16f * w.r[o] * w.r[o]
+                if (inside && (cx - x) * (ccx[a] - x) + (cy - y) * (ccy[a] - y) < -0.5f * w.r[a] * sqrt(d2)) d2 += 16f * w.r[o] * w.r[o]
                 if (d2 < best) { best = d2; bt = t; be = e0; qx0 = cx; qy0 = cy }
                 e0 = e
             }
+            if (best == Float.MAX_VALUE) continue
             var dx = qx0 - x; var dy = qy0 - y
-            // odrobinę za krawędź: krawędzie między punktami nie wchodzą w sąsiada
             val dl = sqrt(dx * dx + dy * dy)
-            if (dl > 1e-4f) { val k2 = (dl + skin) / dl; dx *= k2; dy *= k2 }
+            if (!inside && dl >= skin) continue
+            // dokładnie na margines [skin] od krawędzi (krawędzie między punktami nie wchodzą w sąsiada). Dawniej
+            // margines dostawał tylko punkt, który już wszedł w sąsiada: przeskakiwał o 0.8 dp na zewnątrz, opadał
+            // i tak w kółko – każdy styk drżał z prędkością ~300 dp/s
+            if (dl > 1e-4f) { val k2 = if (inside) (dl + skin) / dl else (dl - skin) / dl; dx *= k2; dy *= k2 }
             val e1 = if (be == K - 1) 0 else be + 1
             val u0 = 1f - bt; val u1 = bt
             val s = 1f / (wa + wo * (u0 * u0 + u1 * u1))
@@ -1018,8 +1106,8 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
             pressed[j] = true; pressed[bo + be] = true; pressed[bo + e1] = true
             // styk kropla–kropla (tarcie względne – dawniej żadnego: stos pełzł bez końca)
             if (dl > 1e-4f) {
-                val nx = dx / (dl + skin); val ny = dy / (dl + skin)
-                val nl = sqrt(nx * nx + ny * ny).coerceAtLeast(1e-4f)
+                val nx = dx; val ny = dy
+                val nl = sqrt(nx * nx + ny * ny).coerceAtLeast(1e-6f)
                 touch[j] = true; cnx[j] = nx / nl; cny[j] = ny / nl; cref[j] = o
                 touch[bo + be] = true; cnx[bo + be] = -nx / nl; cny[bo + be] = -ny / nl; cref[bo + be] = a
                 touch[bo + e1] = true; cnx[bo + e1] = -nx / nl; cny[bo + e1] = -ny / nl; cref[bo + e1] = a
@@ -1063,14 +1151,17 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
 
     companion object {
         const val K = Slime.K
-        private const val SUB = 3
-        private const val ITERS = 5
+        /** więcej krótszych podkroków zamiast wielu przejść więzów: spokojniejszy stos przy podobnym koszcie */
+        private const val SUB = 4
+        private const val ITERS = 3
+        /** grawitacja (dp/s²), do której wystarcza [SUB] podkroków; wyżej liczba rośnie (najwyżej dwa razy) */
+        private const val SUB_G = 4300f
         /** ile więzy (wypychanie, pole) mogą dodać do prędkości punktu (dp/s) */
         private const val MAX_DEPEN = 300f
         /** najszybsze odbicie po zderzeniu (dp/s) – woda nie odskakuje */
         private const val MAX_REBOUND = 60f
         /** krople, których środki są bliżej niż ta część sumy ich zasięgów, są rozpychane całe */
-        private const val CORE_SEP = 0.7f
+        private const val CORE_SEP = 0.35f
         /** waga dociśniętych punktów przy odzyskiwaniu pola w trakcie kroku */
         private const val PRESSED_W = 0.6f
         /** odwrotność masy punktu kropli wobec widżetu (× invM kropli); mniej = woda mocniej pcha widżet */
@@ -1099,7 +1190,17 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
         /** jaka część prędkości może przy zderzeniu kropli skręcić w bok (rozbryzg) */
         private const val SPLASH = 0.3f
         /** przez ile podkroków po styku z kroplą obowiązuje to ograniczenie (~25 ms) */
-        private const val HIT_MEMORY = 9
+        private const val HIT_MEMORY = 12
+        /** sztywność obrysu na zginanie (część zygzaka prostowana w jednym przejściu) */
+        private const val BEND_TOUCH = 0.1f
+        private const val BEND_ALONE = 0.003f
+        /** indeksy sąsiadów punktu na obwodzie (poprzednie W, następne N) */
+        private val W1 = IntArray(K) { (it + K - 1) % K }
+        private val W2 = IntArray(K) { (it + K - 2) % K }
+        private val W3 = IntArray(K) { (it + K - 3) % K }
+        private val N1 = IntArray(K) { (it + 1) % K }
+        private val N2 = IntArray(K) { (it + 2) % K }
+        private val N3 = IntArray(K) { (it + 3) % K }
         private val COS = FloatArray(K) { cos(it * 2f * PI.toFloat() / K) }
         private val SIN = FloatArray(K) { sin(it * 2f * PI.toFloat() / K) }
     }
