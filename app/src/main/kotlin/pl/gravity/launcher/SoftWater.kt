@@ -39,8 +39,8 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
     /** płynność kształtu (suwak 0…1): mało = okrągła kropla, dużo = kałuża */
     var fluidity = 0.12f
     /**
-     * Konsystencja kropli 0..1 (suwak): lepkość – 0 = rzadka (szybko faluje, od razu zmienia kształt),
-     * 0.5 = jak dotąd, 1 = gęsta jak żel (kształt zmienia powoli). Mnożnik lepkości 0.25×…4×.
+     * Konsystencja kropli 0..1 (suwak): lepkość – 0 = rzadka jak woda (od razu zmienia kształt),
+     * 1 = gęsta jak żel (kształt zmienia powoli). Mnożnik lepkości 0.1×…4×.
      */
     var consistency = 0.5f
     /** zasięg kropli (promienie) – powyżej 100% płynności rośnie, żeby kałuża mogła się dalej rozlać */
@@ -355,10 +355,10 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
         val over = ((fluidity - 1f) / 0.5f).coerceIn(0f, 1f)
         val tension = gRef * ((0.25f * (1f - sm) + 0.008f * sm) * (1f - 0.8f * over) + 6f * exp(-11f * fluidity))
         reachMax = MAX_REACH * (1f + over)
-        // wygładzenie w poprzek też działa jak napięcie – powyżej 100% słabnie, ale tylko do 3/4: bez niego obrys
-        // kałuży sam się zaplątywał (70–110 rozplątań/s, kropla na styku „podskakiwała”), przy 3/4 – ~0.3/s
-        smoothN = SMOOTH_N * (1f - 0.25f * over)
-        val viscMul = 0.25f * Math.pow(16.0, consistency.coerceIn(0f, 1f).toDouble()).toFloat()
+        // wygładzenie w poprzek też działa jak napięcie (ściąga w kulkę) – od 75% płynności słabnie, od 125% znika;
+        // przed zaplątaniem chroni wtedy sztywność na załamaniach ([stiffen])
+        smoothN = SMOOTH_N * (1f - ((fluidity - 0.75f) / 0.5f).coerceIn(0f, 1f))
+        val viscMul = 0.1f * Math.pow(40.0, consistency.coerceIn(0f, 1f).toDouble()).toFloat()
         val visc = 7f * viscMul
         outlineVisc = VEL_SMOOTH_RATE * viscMul
         val maxV = w.maxSpeed
@@ -722,16 +722,28 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
     }
 
     /**
-     * Sztywność obrysu na zginanie: wygładzenie 6. rzędu prostuje tylko drobne zygzaki (sąsiednie punkty na zmianę
-     * w lewo i w prawo), a kształtu całej kropli prawie nie rusza. Ściśnięty, wiotki obrys zaplątywał się setki razy
+     * Sztywność obrysu na zginanie – tylko tam, gdzie obrys się załamuje ([KINK]). Łagodne łuki zostają wiotkie,
+     * więc kropla płynie jak rzadki szlam; sztywność na całym obrysie robiła z niej galaretkę. Ściśnięty, wiotki obrys zaplątywał się setki razy
      * na sekundę, a każde rozplątanie i dopełnienie pola szarpało kroplą – to były „strzelające” ikony.
      */
     private fun stiffen(b: Int, c: Float) {
+        java.util.Arrays.fill(gxs, 0f); java.util.Arrays.fill(gys, 0f)
         for (k in 0 until K) {
-            val a2 = b + W2[k]; val a1 = b + W1[k]; val j = b + k; val e1 = b + N1[k]; val e2 = b + N2[k]
-            val a3 = b + W3[k]; val e3 = b + N3[k]
-            gxs[k] = c * (px[a3] + px[e3] - 6f * (px[a2] + px[e2]) + 15f * (px[a1] + px[e1]) - 20f * px[j])
-            gys[k] = c * (py[a3] + py[e3] - 6f * (py[a2] + py[e2]) + 15f * (py[a1] + py[e1]) - 20f * py[j])
+            // krawędź k→n1 i jej sąsiadki: u (przed), v (sama), z (za)
+            val a = W1[k]; val n1 = N1[k]; val n2 = N2[k]
+            val ux = px[b + k] - px[b + a]; val uy = py[b + k] - py[b + a]
+            val ex = px[b + n1] - px[b + k]; val ey = py[b + n1] - py[b + k]
+            val zx = px[b + n2] - px[b + n1]; val zy = py[b + n2] - py[b + n1]
+            val l2 = ex * ex + ey * ey + 1e-6f
+            // ostrość załamania: 0 = prosto, 1 = kąt prosty, 2 = obrys zawraca
+            val s1 = 1f - (ux * ex + uy * ey) / sqrt((ux * ux + uy * uy + 1e-6f) * l2)
+            val s2 = 1f - (zx * ex + zy * ey) / sqrt((zx * zx + zy * zy + 1e-6f) * l2)
+            val sharp = ((max(s1, s2) - KINK) / 0.6f).coerceIn(0f, 1f)
+            val f = c * (BEND_SMOOTH + (1f - BEND_SMOOTH) * sharp)
+            // siły czterech punktów sumują się do zera – sztywność nie popycha kropli
+            val dx = f * (zx - 2f * ex + ux); val dy = f * (zy - 2f * ey + uy)
+            gxs[n2] -= dx; gys[n2] -= dy; gxs[n1] += 3f * dx; gys[n1] += 3f * dy
+            gxs[k] -= 3f * dx; gys[k] -= 3f * dy; gxs[a] += dx; gys[a] += dy
         }
         for (k in 0 until K) { px[b + k] += gxs[k]; py[b + k] += gys[k] }
     }
@@ -1182,8 +1194,8 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
         private const val VEL_SMOOTH_RATE = 50f
         /** tarcie o ściany i widżety: jak szybko gaśnie ślizg (1/s) */
         private const val FRICTION_RATE = 2.5f
-        /** tarcie kropla–kropla (1/s) – łagodne: stos płynie przy przechyle, ale nie pełznie bez końca */
-        private const val DROP_FRICTION_RATE = 1.5f
+        /** tarcie kropla–kropla (1/s) – prawie żadne: krople szlamu ślizgają się po sobie */
+        private const val DROP_FRICTION_RATE = 0.3f
         private const val SLEEP_V = 14f
         /** o ile (× g) zderzenie z inną kroplą może najwyżej przyspieszyć kroplę */
         private const val SPLASH_G = 1.2f
@@ -1192,15 +1204,15 @@ class SoftWater(private val w: PhysicsWorld, private val density: Float) {
         /** przez ile podkroków po styku z kroplą obowiązuje to ograniczenie (~25 ms) */
         private const val HIT_MEMORY = 12
         /** sztywność obrysu na zginanie (część zygzaka prostowana w jednym przejściu) */
-        private const val BEND_TOUCH = 0.1f
+        private const val BEND_TOUCH = 0.15f
         private const val BEND_ALONE = 0.003f
+        /** od jakiego załamania obrys sztywnieje (1 − cos kąta) i jaka część sztywności zostaje na łagodnych łukach */
+        private const val KINK = 0.5f
+        private const val BEND_SMOOTH = 0.05f
         /** indeksy sąsiadów punktu na obwodzie (poprzednie W, następne N) */
         private val W1 = IntArray(K) { (it + K - 1) % K }
-        private val W2 = IntArray(K) { (it + K - 2) % K }
-        private val W3 = IntArray(K) { (it + K - 3) % K }
         private val N1 = IntArray(K) { (it + 1) % K }
         private val N2 = IntArray(K) { (it + 2) % K }
-        private val N3 = IntArray(K) { (it + 3) % K }
         private val COS = FloatArray(K) { cos(it * 2f * PI.toFloat() / K) }
         private val SIN = FloatArray(K) { sin(it * 2f * PI.toFloat() / K) }
     }
