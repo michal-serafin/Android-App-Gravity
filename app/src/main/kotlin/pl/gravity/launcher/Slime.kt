@@ -99,12 +99,18 @@ class Slime(private val world: PhysicsWorld, private val density: Float) {
      */
     var mHi: FloatArray? = null
         private set
+    /**
+     * Ten sam obrys do rysowania: gładka krzywa po obwodzie kropli ([KH] punktów x, y w promieniach ikony).
+     * Promienie [mHi] zostają dla dotyku; rysowana nimi wygięta albo rozciągnięta kropla miała kanty i kolce.
+     */
+    private var curve: FloatArray? = null
 
     fun frozenCopy(): Slime {
         val c = Slime(world, density)
         c.n = n
         c.m = m.copyOf()
         c.mHi = mHi?.copyOf()
+        c.curve = curve?.copyOf()
         c.maxM = maxM.copyOf()
         c.deformed = deformed.copyOf()
         c.frozenUx = world.gux
@@ -118,6 +124,7 @@ class Slime(private val world: PhysicsWorld, private val density: Float) {
         if (c == n) return
         n = c
         mHi = null
+        curve = null
         m = FloatArray(c * K) { 1f }
         mv = FloatArray(c * K)
         tgt = FloatArray(c * K) { 1f }
@@ -333,8 +340,11 @@ class Slime(private val world: PhysicsWorld, private val density: Float) {
         if (water && sw != null && sw.enabled) {
             var hi = mHi
             if (hi == null || hi.size != n * KH) { hi = FloatArray(n * KH) { 1f }; mHi = hi }
+            var cv = curve
+            if (cv == null || cv.size != n * KH * 2) { cv = FloatArray(n * KH * 2); curve = cv }
             for (i in 0 until min(n, w.n)) {
                 val mx = sw.radial(i, hi, i * KH)
+                sw.contour(i, cv, i * KH * 2)
                 // zgrubny obrys (co [SUB_H]-ty kierunek) dla tego, co dalej czyta [m]
                 for (k in 0 until K) m[i * K + k] = hi[i * KH + k * SUB_H]
                 maxM[i] = mx
@@ -346,6 +356,7 @@ class Slime(private val world: PhysicsWorld, private val density: Float) {
             return
         }
         mHi = null
+        curve = null
         val g = hypot(w.gx, w.gy)
         val strong = g > 1f
         val gRef = 9.81f * w.pxPerMeter
@@ -553,12 +564,12 @@ class Slime(private val world: PhysicsWorld, private val density: Float) {
     fun outline(i: Int, cx: Float, cy: Float, r: Float, out: Path) {
         out.rewind()
         if (i >= n) { out.addCircle(cx, cy, r, Path.Direction.CW); return }
-        val hi = mHi
-        if (hi != null && hi.size == n * KH) {
-            val bh = i * KH
+        val cv = curve
+        if (cv != null && cv.size == n * KH * 2) {
+            val bh = i * KH * 2
             for (k in 0 until KH) {
-                val x = cx + COSH[k] * r * hi[bh + k]
-                val y = cy + SINH[k] * r * hi[bh + k]
+                val x = cx + r * cv[bh + 2 * k]
+                val y = cy + r * cv[bh + 2 * k + 1]
                 if (k == 0) out.moveTo(x, y) else out.lineTo(x, y)
             }
             out.close()
@@ -616,12 +627,25 @@ class Slime(private val world: PhysicsWorld, private val density: Float) {
     fun drawFilled(canvas: Canvas, bmp: Bitmap, cx: Float, cy: Float, r: Float, i: Int, paint: Paint) {
         val half = 0.5f
         val content = 0.46f                     // promień treści ikony (jak w IconCache) względem boku
+        val cv = curve?.takeIf { i < n && it.size == n * KH * 2 }
+        val b = i * KH * 2
         var p = 0
         for (gy in 0..GRID_F) for (gx in 0..GRID_F) {
             val u = gx.toFloat() / GRID_F - half
             val v = gy.toFloat() / GRID_F - half
             val rho = sqrt(u * u + v * v)
             if (rho < 1e-4f) { vertsF[p++] = cx; vertsF[p++] = cy; continue }
+            if (cv != null) {
+                var q = atan2(v, u) / STEP_H
+                if (q < 0f) q += KH
+                val k1 = q.toInt() % KH
+                val k2 = (k1 + 1) % KH
+                val f = q - q.toInt()
+                val s = r * (rho / content)
+                vertsF[p++] = cx + s * (cv[b + 2 * k1] + (cv[b + 2 * k2] - cv[b + 2 * k1]) * f)
+                vertsF[p++] = cy + s * (cv[b + 2 * k1 + 1] + (cv[b + 2 * k2 + 1] - cv[b + 2 * k1 + 1]) * f)
+                continue
+            }
             val rr = r * multAt(i, atan2(v, u)) * (rho / content)
             vertsF[p++] = cx + u / rho * rr
             vertsF[p++] = cy + v / rho * rr
