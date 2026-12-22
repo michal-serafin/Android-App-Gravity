@@ -98,7 +98,7 @@ class MainActivity : Activity(), HomePage.Host, DockView.Host, Workspace.Listene
         sensors = SensorHub(this)
         homeSim = Simulation(this, sensors, "pulpit")
         drawerSim = Simulation(this, sensors, "szuflada")
-        homeSim.onActiveChanged = { updateRefreshRate() }
+        homeSim.onActiveChanged = { on -> updateRefreshRate(); if (on) wakeWidgets() else restWidgetsSoon() }
         drawerSim.onActiveChanged = { updateRefreshRate() }
         homeSim.onCalmChanged = { updateRefreshRate() }
         drawerSim.onCalmChanged = { updateRefreshRate() }
@@ -242,6 +242,8 @@ class MainActivity : Activity(), HomePage.Host, DockView.Host, Workspace.Listene
         GestureService.instance?.refresh()
         applySettings()
         updateLive()
+        wakeWidgets()
+        if (!homeSim.running) restWidgetsSoon()
     }
 
     override fun onPause() {
@@ -600,6 +602,41 @@ class MainActivity : Activity(), HomePage.Host, DockView.Host, Workspace.Listene
         }
         model.save()
         Log.d(TAG, "domyślny dok: ${model.dock}")
+    }
+
+    // Animowane widżety (np. płomień Duolingo) kręcą się bez końca i trzymają ekran w 120 Hz, choć nic innego się
+    // nie rusza: ~18% procesora na leżącym pulpicie. Animacja gra, gdy pulpit żyje, i chwilę dłużej.
+    private val pausedAnims = ArrayList<android.graphics.drawable.Animatable>()
+    private val restWidgets = Runnable {
+        for (v in widgetViews.values) if (v.isAttachedToWindow) pauseAnims(v)
+        if (pausedAnims.isNotEmpty()) Log.d(TAG, "widżety: zatrzymane animacje: ${pausedAnims.size}")
+    }
+
+    private fun restWidgetsSoon() {
+        root.removeCallbacks(restWidgets)
+        root.postDelayed(restWidgets, WIDGET_REST_MS)
+    }
+
+    private fun wakeWidgets() {
+        root.removeCallbacks(restWidgets)
+        for (a in pausedAnims) runCatching { a.start() }
+        pausedAnims.clear()
+    }
+
+    private fun pauseAnims(v: View) {
+        fun pause(d: android.graphics.drawable.Drawable?) {
+            when (d) {
+                is android.graphics.drawable.LayerDrawable -> for (i in 0 until d.numberOfLayers) pause(d.getDrawable(i))
+                is android.graphics.drawable.DrawableWrapper -> pause(d.drawable)
+                is android.graphics.drawable.DrawableContainer -> if (d !is android.graphics.drawable.Animatable) pause(d.current)
+                else -> {}
+            }
+            if (d is android.graphics.drawable.Animatable && d.isRunning) { d.stop(); pausedAnims += d }
+        }
+        pause(v.background)
+        if (v is android.widget.ProgressBar && v.isIndeterminate) pause(v.indeterminateDrawable)
+        if (v is android.widget.ImageView) pause(v.drawable)
+        if (v is android.view.ViewGroup) for (i in 0 until v.childCount) pauseAnims(v.getChildAt(i))
     }
 
     private fun widgetView(id: Int): AppWidgetHostView? {
@@ -1480,6 +1517,8 @@ class MainActivity : Activity(), HomePage.Host, DockView.Host, Workspace.Listene
         private const val TAG = "GravityMain"
         private const val DRAWER_BOUNCE = 0.1f
         private const val DRAWER_GRAVITY = 0.175f
+        /** po jakim czasie bezruchu pulpitu stają animacje widżetów */
+        private const val WIDGET_REST_MS = 5000L
         private const val WIDGET_HOST_ID = 1024
         private const val REQ_BIND = 11
         private const val REQ_CONFIG = 12
