@@ -524,8 +524,21 @@ class HomePage(ctx: Context, private val host: Host) : ViewGroup(ctx), Simulatio
             ))
             skinNode = nd
         }
-        node.setPosition(0, 0, width, height)
+        // rozmycie liczy się dla całego prostokąta warstwy, więc obejmuje ona tylko krople (z zapasem na skórę
+        // i rozmycie), a nie cały ekran – przy stosie na dole to ułamek pracy procesora graficznego
+        var x0 = Float.MAX_VALUE; var y0 = Float.MAX_VALUE; var x1 = -Float.MAX_VALUE; var y1 = -Float.MAX_VALUE
+        for (i in 0 until n) {
+            if (itemViews[i] !is IconView) continue
+            val ext = br(i) * maxOf(sl.maxMult(i), 1f) * 1.1f + 24f * density
+            x0 = minOf(x0, bx(i) - ext); x1 = maxOf(x1, bx(i) + ext)
+            y0 = minOf(y0, by(i) - ext); y1 = maxOf(y1, by(i) + ext)
+        }
+        val lx = maxOf(x0, 0f).toInt(); val ty = maxOf(y0, 0f).toInt()
+        val rr = minOf(x1, width.toFloat()).toInt(); val bb = minOf(y1, height.toFloat()).toInt()
+        if (rr <= lx || bb <= ty) return
+        node.setPosition(lx, ty, rr, bb)
         val rc = node.beginRecording()
+        rc.translate(-lx.toFloat(), -ty.toFloat())
         // mostki
         for (i in 0 until n) {
             val vi = itemViews[i] as? IconView ?: continue
